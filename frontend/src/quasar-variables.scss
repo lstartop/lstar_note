@@ -1,0 +1,17 @@
+// Quasar Sass variables (compile time). Design tokens also live in app.scss as
+// CSS variables so both themes can be switched at runtime.
+$primary: #4f6ef7;
+$secondary: #6b86ff;
+$accent: #4f6ef7;
+$dark: #111214;
+$positive: #2f9e68;
+$negative: #e5484d;
+$info: #4f6ef7;
+$warning: #d9822b;
+
+$body-font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+$typography-font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+
+$button-border-radius: 8px;
+$input-border-radius: 8px;
+$generic-border-radius: 8px;

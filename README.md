@@ -1,0 +1,132 @@
+# Lstar Note
+
+以**本地文件夹**为工作区核心的 Markdown 笔记应用：离线完全可用，绑定 GitHub / Gitee 远端后可一键拉取、推送，提交信息由系统按「动作 + 标题」自动生成。
+
+同一套 Go + Vue 工程同时构建 Windows 桌面版与 Android 版。
+
+仓库地址：[Gitee](https://gitee.com/lstartop/lstar_note) · [GitHub](https://github.com/lstartop/lstar_note)（应用内「设置 → 关于」也可点击跳转）
+
+## 功能
+
+- **本地工作区**：打开任意本地文件夹作为工作区，静默初始化 Git 仓库；无需登录即可完整写作。未选择工作区时使用默认目录（桌面 `~/MD-Git-Notes`，Android 固定为 `Documents/lstarnote`）。
+- **文件名与标题分离**：文件名为 `{标题}-{yyMMddHHmm}.md`（重名自动追加 `-2`、`-3`），界面只展示纯标题；正文保持干净，不写 frontmatter（旧版本遗留的 `title/created/updated` 会在打开工作区时一次性清除）。
+- **自动存盘**：停止输入 1.5s（可配置 500–3000ms）落盘，不产生提交；内容没有变化时不重复写盘。
+- **自动提交信息**：`新建/修改/删除/重命名/移动/新建目录/删除目录` +《标题》；≥2 项时汇总为 `同步 N 项变更` 并列出明细（超过 20 行时第 21 行为 `- ... 其余 M 项`）。提交信息不可自定义。
+- **同步不需要你处理冲突**：顶栏 IDEA 式图标按钮（拉取 / 推送 / 还原），悬停显示提示，同步中显示进度。拉取时本地有未提交改动会弹两个选项——「提交并拉取」先提交再自动合并远端（同一文件冲突保留本地版本），「覆盖本地」把工作区直接还原成云端版本；推送前也会自动合并。整个过程不会生成 `.conflict.*.md`，也不会因冲突阻断推送。
+- **视图模式**：编辑 / 分栏预览 / 只读预览 / HTML 预览，切换文章后保留当前模式；只读预览自动隐藏工具栏与编辑按钮。
+- **编辑器增强**：官方高亮工具（亮黄 `#FFFF00`）、导出 PDF（预览弹窗 + 打印导出）、mermaid / KaTeX / highlight.js，全部本地实例注入，不依赖 CDN；Markdown 内嵌 HTML 关闭，mermaid 使用 `antiscript` 消毒。
+- **界面细节**：屏幕全屏 / 浏览器全屏（ESC 退出）、回到顶部悬浮按钮、目录固定宽度、assets 目录显示开关、文件/目录右键菜单（重命名、移动、复制路径、在文件中打开等）。
+- **外链交给默认浏览器**：笔记里的 `https://…`、`mailto:`、`tel:`，以及 `www.baidu.com` 这类省略协议的地址，都会在系统默认浏览器打开，应用界面不会被导航走；相对路径仍按工作区内文件处理。
+- **单账号登录**：同一时间只保留一个 GitHub / Gitee 账号，已登录时再打开账号弹窗只有「退出登录」。退出登录会同时解除该账号绑定的远端仓库，工作区退回本地模式（笔记不删除）。Token 经 DPAPI + AES-256-GCM 加密，不写入 `.git/config`，也不经过 `git` 命令行。
+- **主题与标题栏**：深色 / 浅色 / 跟随系统；Windows 原生标题栏按应用主题重绘（跟随系统时随系统深浅色变化），webview 背景同步，切换或缩放不会闪白。
+- **桌面 + Android**：同一套 Go + Vue 代码；Android 端适配状态栏/导航栏安全区、应用图标与名称、默认笔记目录，并用系统文件管理器打开目录。
+- **快捷键**：`Ctrl+S` 立即保存、`Ctrl+P` 命令面板、`Ctrl+Shift+F` 全文搜索、`Esc` 关闭弹窗 / 退出全屏。
+
+## 技术栈
+
+| 层 | 选型 |
+| --- | --- |
+| 壳 | Wails v3.1.0（Windows 用系统 WebView2，Android 用系统 WebView） |
+| 后端 | Go 1.26 + go-git v5 |
+| 前端 | Vue 3.5 + TypeScript + Vite 6 + Pinia 2 + Vue Router 4（hash） |
+| UI | Quasar v2（Dialog / Loading / LocalStorage / Dark）+ Lucide 图标 |
+| 编辑器 | md-editor-v3 **7.1.1** + @vavt/v3-extension（高亮 / 导出 PDF） |
+
+## 目录结构
+
+```
+md_git_note/
+├── main.go                     # 应用入口：WebView2 检测、服务注册、事件、窗口
+├── webview_windows.go          # WebView2 缺失时的引导下载
+├── dev.cmd                     # 双击启动桌面端热重载开发
+├── scripts/                    # 打包脚本：build-exe.bat / build-apk.bat
+├── internal/
+│   ├── workspace/              # 工作区、路径越界校验、.mdgn 索引、文件树、自然排序
+│   ├── doc/                    # 文件名时间戳、标题解析、原子写入、旧 frontmatter 清理
+│   ├── gitx/                   # go-git 封装、变更集、提交信息、自动合并 / 重置到远端
+│   ├── auth/                   # PAT 校验 + GitHub / Gitee 客户端
+│   ├── store/                  # config.json + DPAPI/AES 加密的 Token
+│   ├── app/                    # IPC 服务（Workspace / Tree / Doc / Dir / Asset / Auth / System / Remote / Git / Settings / Window）+ 资源路由
+│   └── errs/                   # 统一错误码
+├── frontend/
+│   ├── src/views/              # Onboarding / Workspace / Settings
+│   ├── src/components/         # FileTree / EditorPane / LayoutShell / RemoteDialog / AccountDialog 等
+│   ├── src/stores/             # pinia: ui / workspace / tree / doc / git / auth
+│   ├── src/api/                # IPC 封装（wrap 到 { code, message, data }）
+│   ├── src/assets/             # 应用图标等静态资源
+│   ├── src/styles/             # app.scss（token 表 + 布局）、quasar-variables.scss
+│   ├── scripts/clean-dist.mjs  # 分批清空 dist（vite 一次性删 200+ 文件在 Windows 上易失败）
+│   └── bindings/               # wails3 generate bindings 产物
+├── build/                      # wails3 打包配置：只保留 Windows 与 Android 两套
+│   ├── windows/                # ico / manifest / 版本信息（exe 用）
+│   ├── android/                # Gradle 工程模板（apk 用）
+│   └── config.yml              # 应用名、版本、图标源
+└── bin/                        # 打包产物（lstarnote.exe / lstarnote.apk）
+```
+
+## 开发
+
+```bash
+# 依赖
+cd frontend && npm install
+
+# 桌面端热重载开发（或双击根目录的 dev.cmd）
+wails3 dev
+
+# 重新生成前端绑定（Go 导出方法变更后）
+wails3 generate bindings -ts -i -clean
+
+# 单元测试（doc / gitx，含真实 push/pull/冲突端到端用例）
+go test ./internal/...
+```
+
+## 打包
+
+只发 Windows 与 Android 两个平台，`build/` 里也只保留这两套配置（wails3 模板自带的 macOS / Linux / iOS / Docker 脚手架已删除，`wails3 task darwin:*` 之类不再存在）。
+
+> 两个 `.bat` 里都有一段自检：把 Git for Windows 的 `usr\bin` 加到 PATH。原因：wails3 的 task 步骤跑在自带的 POSIX shell 里，会真实调用 `uname` / `mkdir` / `cp` / `grep` / `awk` / `sed`，而 Git 安装时只把 `Git\cmd` 写进系统 PATH（那里只有 `git.exe`），缺了这些工具就会报 `"uname": executable file not found in $PATH` 加 `Unsupported host OS`。所以想手敲 `wails3 task ...` 时，要么用脚本，要么在 Git Bash 里执行，要么手动把 `Git\usr\bin` 加进 PATH。
+
+### Windows（免安装单文件版，推荐）
+
+双击 **`scripts\build-exe.bat`**，或在项目根目录执行：
+
+```bash
+wails3 task build        # 产出 bin\lstarnote.exe（约 27MB）
+```
+
+单文件自包含：前端、后端、图标全部嵌入 exe，无需安装、无需 Git，唯一依赖系统 WebView2 运行时（Win11 / 更新过的 Win10 自带；缺失时应用会弹提示引导安装）。复制到任何目录双击即用。
+
+### Android（APK）
+
+双击 **`scripts\build-apk.bat`**，或在项目根目录执行：
+
+```bash
+wails3 task package GOOS=android    # 产出 bin\lstarnote.apk（arm64 release）
+```
+
+需要 JDK 17+、Android SDK（含 NDK，首次可运行 `wails3 task android:install:deps` 自动下载）与 `ANDROID_HOME`。APK 用 debug keystore 签名，可直接安装；通用包用 `wails3 task package:fat GOOS=android`。
+
+## 数据存储
+
+| 内容 | 位置 |
+| --- | --- |
+| 应用配置（工作区列表、账号、主题、字号、自动保存间隔） | `%APPDATA%\md-git-notes\config.json` |
+| Token（AES-GCM 加密，密钥由 DPAPI 保护） | `%APPDATA%\md-git-notes\secrets.json` + `secrets.key` |
+| 笔记索引 | `<工作区>\.mdgn\index.json`（`\.mdgn\` 已写入 `.gitignore`） |
+| 同步状态 | `<工作区>\.mdgn\merge.json`、`pending.json`（旧版本遗留的 `conflicts.json` 仍可读取并处理） |
+
+Android 上配置与应用数据位于应用私有目录 `/data/data/com.wails.app/files/`。笔记位置是固定的 `Documents/lstarnote`（文件管理器、USB、第三方同步盘都能访问），不提供选文件夹，也不会改到别处：SAF 授权给的是 `content://` 访问，普通文件 API 和 Git 都用不了它。未开启「所有文件访问权限」时不会静默换目录，而是给出「开启权限」的提示；旧版本曾落在应用自己的 `Notes` 目录，升级后会自动把里面的笔记搬回 `Documents/lstarnote`。
+
+Android 的 Git 元数据（objects / refs / HEAD / config / index）放在应用私有目录 `files/gitdata/<路径哈希>/`，`Documents/lstarnote` 只作为工作区使用。共享存储由媒体库索引、可被其他应用访问，重装应用后旧 app 写的 `.git` 会变成既读不了也删不掉的状态（EACCES / EPERM），把仓库放在那里会让整个工作区打不开；分开之后笔记目录里有没有残留 `.git` 都不影响启动，它只会被忽略而不会被读取、改名或删除。首次启动会把旧版留在笔记目录里的 `.git` 复制一份到私有目录，历史不会丢；卸载应用会一并删掉私有目录里的 Git 历史，笔记文件仍在原处。
+
+如果整个笔记目录都被旧版本"占住"（重装后 uid 变了，目录里的一切都写不进去），启动时会把该目录整体改名为 `lstarnote-old-<时间>` 再建一个干净的 `lstarnote`——目录本身还能改名，因为它的上级 `Documents` 是可写的，这也是手动"删掉目录再重开"能修好的原因。只有一种情况会停下来提示：目录里确实还有笔记，此时绝不自动搬走或删除，只给出「开启权限 / 用文件管理器删除该目录」两条处置办法。
+
+## 已知限制
+
+- 图片仅支持 png / jpg / gif / webp / svg，单文件 ≤ 10MB，统一存放于工作区 `assets/`。
+- 登录只支持 Personal Access Token，不支持 OAuth、SSH；同一时间只保留一个账号，换账号需先退出登录。
+- 同步不提供手动合并编辑器：同一文件冲突按「保留本地」处理，需要云端版本时用「覆盖本地」整体还原。
+- 笔记内的相对路径链接暂不跳转（会提示不支持）；`http(s)`、`mailto`、`tel` 与裸域名交给系统默认浏览器。
+- Android 端要把笔记写进 `Documents/lstarnote`，需在系统设置里为本应用开启「所有文件访问权限」（Android 11+；Android 10 及以下申请存储权限）。SAF 授权本身不足以让 Git 工作区可写，因此这个权限是必须的（不再回退到应用私有目录）。
+- 提交信息由系统生成，不提供自定义入口。
+- exe 未做代码签名，首次在其他电脑运行可能触发 SmartScreen 提示（「更多信息 → 仍要运行」）。

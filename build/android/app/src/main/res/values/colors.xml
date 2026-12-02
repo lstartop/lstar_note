@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="wails_blue">#2563EB</color>
+    <color name="wails_blue_dark">#1D4ED8</color>
+    <!-- Status / nav bars follow the light app background so edge-to-edge
+         content (with safe-area padding applied in CSS) looks seamless. -->
+    <color name="wails_background">#F4F5F7</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+</resources>

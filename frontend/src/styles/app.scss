@@ -1,0 +1,1015 @@
+/* ---------------------------------------------------------------------------
+   Design tokens (spec 3.4). Light is the default; dark overrides the same names.
+   --------------------------------------------------------------------------- */
+:root {
+  --bg: #fbfbfd;
+  --surface: #ffffff;
+  --surface-2: #f4f5f8;
+  --surface-3: #ebedf1;
+  --border: #e6e7eb;
+  --text: #18191b;
+  --muted: #8a8f98;
+  --primary: #4f6ef7;
+  --primary-soft: rgba(79, 110, 247, 0.1);
+  --danger: #e5484d;
+  --warning: #d9822b;
+  --positive: #2f9e68;
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-dialog: 16px;
+  --shadow-card: 0 1px 2px rgba(16, 18, 22, 0.04), 0 8px 24px rgba(16, 18, 22, 0.06);
+  --shadow-dialog: 0 24px 64px rgba(16, 18, 22, 0.2);
+  --ui-font: Inter, "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --mono-font: "JetBrains Mono", Consolas, monospace;
+  --editor-font-size: 15px;
+  color-scheme: light;
+}
+
+body.body--dark {
+  --bg: #111214;
+  --surface: #1a1c1f;
+  --surface-2: #202329;
+  --surface-3: #272b32;
+  --border: #2a2d33;
+  --text: #e7e8ea;
+  --muted: #7d838c;
+  --primary: #6b86ff;
+  --primary-soft: rgba(107, 134, 255, 0.14);
+  --danger: #ff6369;
+  --warning: #e09b4f;
+  --positive: #47b57c;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.32);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--ui-font);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+  background-clip: content-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------------------------------------------------------------------------
+   Shell
+   --------------------------------------------------------------------------- */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+/* Brand lockup on the start screen: icon plus wordmark. The workspace top bar
+   no longer uses it (a home icon there only duplicated the title). */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  font-size: 14px;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* Brand chip in the top bar: the real app icon, so the in-app brand matches
+   the exe icon. */
+.brand-mark {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  object-fit: cover;
+  box-shadow: 0 1px 4px rgba(58, 82, 226, 0.35);
+}
+
+.topbar-spacer {
+  flex: 1;
+}
+
+.topbar-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--border);
+  margin: 0 2px;
+}
+
+.branch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.branch-chip strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.branch-chip .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.content-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.sidebar {
+  width: 260px;
+  min-width: 220px;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.sidebar--resizing {
+  user-select: none;
+}
+
+.resize-handle {
+  position: relative;
+  width: 5px;
+  cursor: col-resize;
+  flex-shrink: 0;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+.resize-handle:hover {
+  background: var(--primary-soft);
+}
+
+/* Collapse / expand toggle for the tree pane: small subtle pill riding the
+   divider, with a tall thin hand-drawn chevron inside. */
+.collapse-btn {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0.5;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.resize-handle:hover .collapse-btn,
+.collapse-btn:hover {
+  opacity: 1;
+}
+.collapse-btn:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.sidebar--collapsed {
+  min-width: 0;
+  overflow: hidden;
+  border-right-color: transparent;
+}
+
+.main-pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pane-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pane-title {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------------------
+   Buttons & inputs tuned to the token palette
+   --------------------------------------------------------------------------- */
+.q-btn {
+  border-radius: var(--radius-control);
+  text-transform: none;
+  font-weight: 500;
+  letter-spacing: 0;
+  min-height: 32px;
+}
+
+.q-btn--round {
+  border-radius: 999px;
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.icon-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.icon-btn:active {
+  transform: translateY(0.5px);
+}
+.icon-btn--active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.q-field--outlined .q-field__control {
+  border-radius: var(--radius-control);
+}
+
+.text-negative {
+  color: var(--danger) !important;
+}
+.text-primary {
+  color: var(--primary) !important;
+}
+
+/* ---------------------------------------------------------------------------
+   File tree
+   --------------------------------------------------------------------------- */
+.tree-scroll {
+  flex: 1;
+  min-height: 0;
+  /* Long file names must ellipsize, never flash a horizontal scrollbar inside
+     the nested tree body. */
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 8px 16px;
+}
+
+.tree-node {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  /* Fill the row even when QTree wraps the header slot in a shrink-to-fit box,
+     otherwise the pinned ellipsis would follow the label again. */
+  width: 100%;
+  height: 30px;
+  /* Right padding reserves the lane for the "more" button, which is pinned to
+     the row edge so every ellipsis lines up no matter how long the name is. */
+  padding: 0 34px 0 8px;
+  border-radius: var(--radius-control);
+  color: var(--text);
+  cursor: default;
+  user-select: none;
+  position: relative;
+  white-space: nowrap;
+}
+
+.tree-node:hover {
+  background: var(--surface-2);
+}
+
+.tree-node.is-selected {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.tree-node.is-selected .tree-icon {
+  color: var(--primary);
+}
+
+.tree-node.drop-target {
+  background: var(--primary-soft);
+  outline: 1px dashed var(--primary);
+  outline-offset: -1px;
+}
+
+.tree-node.is-dragging {
+  opacity: 0.45;
+}
+
+.tree-icon {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.tree-label {
+  flex: 1;
+  /* Without min-width a flex child refuses to shrink and pushes the row wide. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-flag {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.tree-flag--modified {
+  background: var(--warning);
+}
+.tree-flag--untracked {
+  background: var(--muted);
+  opacity: 0.55;
+}
+.tree-flag--conflict {
+  background: var(--danger);
+}
+
+.tree-caret {
+  width: 16px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 4px;
+}
+button.tree-caret:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+.tree-caret--open {
+  transform: rotate(90deg);
+}
+
+.q-tree__node {
+  padding: 0 !important;
+  min-height: 0 !important;
+  min-width: 0;
+  max-width: 100%;
+}
+.q-tree__node-header,
+.q-tree__children {
+  min-width: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   Editor pane
+   --------------------------------------------------------------------------- */
+.editor-pane {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+.editor-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  --md-color: var(--text);
+  --md-hover-color: var(--muted);
+  --md-bk-color: var(--surface);
+  --md-bk-color-outstand: var(--surface);
+  --md-bk-hover-color: var(--surface-2);
+  --md-border-color: var(--border);
+  --md-border-hover-color: var(--border);
+  --md-border-active-color: var(--primary);
+  --md-modal-mask: rgba(0, 0, 0, 0.4);
+  --md-scrollbar-bg-color: transparent;
+  --md-scrollbar-thumb-color: var(--border);
+  --md-scrollbar-thumb-hover-color: var(--muted);
+  font-family: var(--ui-font);
+}
+
+.editor-host .md-editor {
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  background: var(--surface);
+}
+
+.editor-host .md-editor-content,
+.editor-host .md-editor-input-wrapper,
+.editor-host .md-editor-preview-wrapper {
+  background: var(--surface);
+}
+
+.editor-host .cm-editor,
+.editor-host .cm-scroller,
+.editor-host .cm-content {
+  font-family: var(--mono-font) !important;
+  font-size: var(--editor-font-size) !important;
+  line-height: 1.75;
+}
+
+/* md-editor's dark CodeMirror theme paints a pure black canvas; keep the
+   editor on the same surface as the rest of the app in both themes. */
+.editor-host .cm-editor,
+.editor-host .cm-scroller {
+  background: var(--surface);
+}
+
+body.body--dark .editor-host .cm-content {
+  color: var(--text);
+}
+
+.editor-host .md-editor-preview {
+  font-family: var(--ui-font);
+  font-size: var(--editor-font-size);
+  line-height: 1.8;
+  padding: 8px 28px 80px;
+}
+
+.editor-host .md-editor-input-wrapper .cm-scroller {
+  padding-bottom: 80px;
+}
+
+.editor-host .md-editor-toolbar-wrapper {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+/* Phones share the desktop toolbar, which is longer than a narrow screen: keep
+   it on one row and let it scroll sideways instead of wrapping into a second
+   row that would eat the writing area. */
+@media (max-width: 767px) {
+  .editor-host .md-editor-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .editor-host .md-editor-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  .editor-host .md-editor-toolbar-item {
+    flex: none;
+  }
+}
+
+/* md-editor hardcodes a green accent for the outline; keep it on brand. */
+.md-editor-catalog-indicator {
+  background-color: var(--primary) !important;
+}
+/* The built-in outline panel defaults to 200px, which truncates Chinese
+   headings after two or three levels. 236px fits a level-3 heading with room
+   for airy padding, without eating the reading column. */
+.md-editor-catalog-fixed,
+.editor-host .md-editor-catalog-fixed {
+  width: 236px;
+  max-height: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.md-editor-catalog-fixed .md-editor-catalog,
+.md-editor-catalog-fixed .md-editor-catalog-editor,
+.editor-host .md-editor-catalog-editor {
+  width: 100%;
+}
+.md-editor-catalog-active > span {
+  color: var(--primary) !important;
+}
+.md-editor-catalog-link span:hover {
+  color: var(--primary) !important;
+}
+.md-editor-catalog-editor {
+  background-color: var(--surface);
+  border-inline-start: none;
+  width: 100%;
+  padding: 10px 12px 16px;
+  max-height: calc(100vh - 220px);
+}
+.md-editor-catalog-link {
+  padding-block: 3px;
+  line-height: 1.55;
+  border-radius: 5px;
+}
+.md-editor-catalog-link span {
+  color: var(--muted);
+}
+.md-editor-catalog-active > span {
+  font-weight: 600;
+}
+
+/* md-editor pins the code block header at z-index 10000 while it is sticky, so
+   it paints over menus and dialogs. Keep it above the code body only. */
+.md-editor .md-editor-code-head {
+  z-index: 1 !important;
+}
+
+/* ==highlight== rendered by the markdown rule that the official Mark widget
+   feeds. Bright yellow in the editor preview *and* in the ExportPDF dialog
+   (whose MdPreview lives outside .editor-host). */
+.md-editor-preview mark,
+.md-editor-preview mark.mdgn-mark {
+  background-color: #ffff00 !important;
+  background-image: none !important;
+  color: #1c1c1c !important;
+  padding: 0 3px;
+  border-radius: 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+body.body--dark .md-editor-preview mark,
+body.body--dark .md-editor-preview mark.mdgn-mark {
+  background-color: #ffff00 !important;
+  color: #1a1a1a !important;
+}
+
+/* Read-only preview: the formatting toolbar has nothing to edit, so it goes
+   away and the article gets the full pane. Both platforms now expose the
+   toggle in the document header, so this applies everywhere. */
+.editor-host.is-readonly .md-editor-toolbar-wrapper {
+  display: none;
+}
+
+/* Read-only mode hides the editor pane entirely, so make sure the preview keeps
+   its own scroll box instead of letting the article outgrow the window. */
+.editor-host.is-readonly .md-editor {
+  height: 100%;
+  overflow: hidden;
+}
+.editor-host.is-readonly .md-editor-content {
+  height: 0;
+  flex: 1;
+}
+.editor-host.is-readonly .md-editor-preview-wrapper {
+  height: 100%;
+  overflow: auto;
+}
+
+/* Keep every editor overlay below Quasar's dialog layer (z-index 6000) so a
+   modal is never covered by editor popups, zoomed images or the code canvas. */
+.md-editor .md-editor-dropdown,
+.md-editor-modal-mask,
+.md-editor .md-editor-modal,
+.md-editor-catalog-fixed,
+.md-editor-fullscreen,
+.md-editor .md-editor-fullscreen {
+  z-index: 5000 !important;
+}
+.medium-zoom-overlay {
+  z-index: 5000 !important;
+}
+.medium-zoom-image--opened {
+  z-index: 5001 !important;
+}
+
+.status-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 14px;
+  box-sizing: content-box;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.catalog-pane {
+  width: 200px;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.catalog-scroll {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 6px 12px;
+}
+
+.catalog-empty {
+  padding: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------------------
+   Empty states
+   --------------------------------------------------------------------------- */
+.empty-state {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+}
+
+.empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 380px;
+  text-align: center;
+}
+
+.empty-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.empty-title {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.empty-text {
+  color: var(--muted);
+  line-height: 1.65;
+  font-size: 13px;
+}
+
+/* ---------------------------------------------------------------------------
+   Dialog helpers
+   --------------------------------------------------------------------------- */
+.q-dialog__inner > .q-card,
+.dialog-card {
+  border-radius: var(--radius-dialog) !important;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+}
+
+.dialog-title {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.dialog-card {
+  position: relative;
+}
+.dialog-card .dialog-title {
+  padding-right: 26px;
+}
+
+/* Every modal is dismissed from the X in its top-right corner; the bottom
+   action row only carries the primary action. */
+.dialog-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.dialog-close:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* An outlined field's floating label needs a solid backing, otherwise the
+   border line shows straight through the text. */
+.dialog-card .q-field--outlined.q-field--float .q-field__label {
+  background: var(--surface);
+  padding: 0 4px;
+}
+
+/* Inputs carry their name above the box instead of floating inside it, which
+   keeps the value readable and the layout steady. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.field + .field {
+  margin-top: 12px;
+}
+.field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.2px;
+}
+.field-hint {
+  font-size: 12px;
+  color: var(--danger);
+}
+
+/* Keep the default 16px gutter so inputs never touch the card edge. */
+.dialog-body {
+  padding: 2px 16px 8px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 4px 16px 16px;
+}
+
+.conflict-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.conflict-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  height: min(58vh, 520px);
+}
+
+.conflict-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.conflict-pane header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.conflict-pane pre {
+  margin: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+  font-family: var(--mono-font);
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+
+/* context menu */
+.q-menu {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  background: var(--surface);
+}
+
+.menu-item {
+  display: flex;
+  /* QItemSection is a column by default; menus read better in a row. */
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  min-height: 34px;
+}
+
+.menu-item--danger {
+  color: var(--danger);
+}
+
+/* Shared look for every dropdown in the app. */
+.app-menu {
+  padding: 6px;
+  background: var(--surface);
+}
+.app-menu .q-item {
+  border-radius: var(--radius-control);
+  padding: 0 10px;
+  min-height: 34px;
+  color: var(--text);
+}
+.app-menu .q-item__label--caption {
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------------------
+   Mobile drawer
+   Anchored to the content row, not the viewport: the outer shell already
+   insets for the status/navigation bars, so the panel stays inside them.
+   --------------------------------------------------------------------------- */
+.mobile-drawer-root {
+  position: absolute;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+}
+.mobile-drawer-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.42);
+}
+.mobile-drawer-panel {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  /* The content row is already clear of the system bars, so only breathing
+     room is needed here — no safe-area math. */
+  padding: 2px 4px 8px 10px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  border-radius: 0 14px 14px 0;
+  box-shadow: 8px 0 32px rgba(0, 0, 0, 0.18);
+}
+.drawer-slide-enter-active,
+.drawer-slide-leave-active {
+  transition: opacity 0.18s ease;
+}
+.drawer-slide-enter-active .mobile-drawer-panel,
+.drawer-slide-leave-active .mobile-drawer-panel {
+  transition: transform 0.2s ease;
+}
+.drawer-slide-enter-from,
+.drawer-slide-leave-to {
+  opacity: 0;
+}
+.drawer-slide-enter-from .mobile-drawer-panel,
+.drawer-slide-leave-to .mobile-drawer-panel {
+  transform: translateX(-100%);
+}
+
+/* ---------------------------------------------------------------------------
+   Utility
+   --------------------------------------------------------------------------- */
+.row-gap-8 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skeleton-block {
+  background: linear-gradient(90deg, var(--surface-2), var(--border), var(--surface-2));
+  background-size: 200% 100%;
+  animation: shimmer 1.2s infinite linear;
+  border-radius: var(--radius-control);
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Responsive (spec 8)
+   --------------------------------------------------------------------------- */
+@media (max-width: 767px) {
+  .topbar {
+    padding: 0 8px;
+    /* Phones carry the workspace switcher, three sync actions, read-only
+       preview, theme toggle and the avatar on one row, so the airy desktop
+       spacing has to give way to the title. */
+    gap: 3px;
+    height: 48px;
+  }
+  .topbar .icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .brand span {
+    display: none;
+  }
+  .only-desktop {
+    display: none !important;
+  }
+  .sidebar {
+    display: none;
+  }
+  .resize-handle {
+    display: none;
+  }
+  .catalog-pane {
+    display: none;
+  }
+  .editor-host .md-editor-preview {
+    padding: 8px 16px 72px;
+  }
+  .conflict-grid {
+    grid-template-columns: 1fr;
+    height: 62vh;
+  }
+}
+
+@media (min-width: 768px) {
+  .only-mobile {
+    display: none !important;
+  }
+}

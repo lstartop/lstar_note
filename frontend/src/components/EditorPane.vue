@@ -1,0 +1,643 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { MdEditor, type ExposeParam, type ToolbarNames } from 'md-editor-v3'
+import { ExportPDF, Mark } from '@vavt/v3-extension'
+import {
+  ArrowUp,
+  Check,
+  Columns2,
+  FileCode2,
+  FilePlus2,
+  FileText,
+  ListTree,
+  Pencil,
+  Printer,
+  Save
+} from 'lucide-vue-next'
+import { api } from '@/api/client'
+import { noteRelativeAsset, setAssetContext } from '@/markdown'
+import { toast, toastError, useUiStore } from '@/stores/ui'
+import { useDocStore } from '@/stores/doc'
+import { useGitStore } from '@/stores/git'
+import { useTreeStore } from '@/stores/tree'
+import { useWorkspaceStore } from '@/stores/workspace'
+
+const emit = defineEmits<{
+  (e: 'rename'): void
+  (e: 'open-sidebar'): void
+  (e: 'new-doc'): void
+}>()
+
+const ui = useUiStore()
+const doc = useDocStore()
+const git = useGitStore()
+const tree = useTreeStore()
+const workspace = useWorkspaceStore()
+
+const editorRef = ref<ExposeParam | null>(null)
+
+/**
+ * Formatting lives in the toolbar and fills it from the left; the document
+ * commands (save / export / preview / catalog) sit in the document header.
+ * `0` is the official Mark widget (highlight) from @vavt/v3-extension; `1`
+ * (ExportPDF) stays mounted at the end but is visually hidden — the header's
+ * export button clicks it programmatically so its preview dialog opens.
+ */
+const desktopToolbars: ToolbarNames[] = [
+  'bold',
+  'underline',
+  'italic',
+  'strikeThrough',
+  0,
+  '-',
+  'title',
+  'sub',
+  'sup',
+  'quote',
+  'unorderedList',
+  'orderedList',
+  'task',
+  '-',
+  'codeRow',
+  'code',
+  'link',
+  'image',
+  'table',
+  'mermaid',
+  'katex',
+  '-',
+  'revoke',
+  'next',
+  'prettier',
+  1
+]
+
+/**
+ * Phones get exactly the same formatting toolbar as the desktop build: the bar
+ * scrolls horizontally, so keeping the two in sync costs nothing and avoids a
+ * second, drifting definition of "the everyday commands". The preview toggles
+ * that used to be appended here now live in the document header, where the
+ * desktop build already puts them.
+ */
+const toolbars = desktopToolbars
+
+const content = computed({
+  get: () => doc.content,
+  set: (value: string) => doc.setContent(value)
+})
+
+const title = computed(() => doc.current?.title || '')
+// The header must never expose the timestamp suffix, so only the folder is shown.
+const docLocation = computed(() => {
+  const p = doc.current?.path || ''
+  const idx = p.lastIndexOf('/')
+  return idx < 0 ? '根目录' : p.slice(0, idx)
+})
+const dirtyMark = computed(() => (doc.dirty ? '•' : ''))
+
+/* ------------------------------ view state ------------------------------ */
+
+const previewOn = ref(true)
+const previewOnlyOn = ref(false)
+const htmlPreviewOn = ref(false)
+const catalogOn = ref(false)
+const pageFullOn = ref(false)
+const fullOn = ref(false)
+
+/** What the reader picked. md-editor re-creates its content component whenever
+ *  the document changes, which resets its own flags, so the intent lives here
+ *  and is replayed after every remount. */
+const want = reactive({ preview: !ui.isMobile, previewOnly: false, html: false, catalog: false })
+let viewRestoring = false
+
+/** Every view command is driven with an explicit target state, so the button
+ *  highlight never desyncs from what the editor actually shows. */
+function setPreview(next: boolean) {
+  want.preview = next
+  editorRef.value?.togglePreview(next)
+  previewOn.value = next
+}
+function setPreviewOnly(next: boolean) {
+  want.previewOnly = next
+  editorRef.value?.togglePreviewOnly(next)
+  previewOnlyOn.value = next
+  if (next) previewOn.value = true
+}
+function setHtmlPreview(next: boolean) {
+  want.html = next
+  editorRef.value?.toggleHtmlPreview(next)
+  htmlPreviewOn.value = next
+}
+function setCatalog(next: boolean) {
+  want.catalog = next
+  editorRef.value?.toggleCatalog(next)
+  catalogOn.value = next
+}
+function setPageFull(next: boolean) {
+  editorRef.value?.togglePageFullscreen(next)
+  pageFullOn.value = next
+}
+
+/**
+ * "屏幕全屏" is the native window, not the browser Fullscreen API: WebView2
+ * ignores `requestFullscreen` unless the host resizes the window, so the button
+ * used to look dead. Going through Wails gives a real borderless fullscreen.
+ */
+async function setFull(next: boolean) {
+  try {
+    fullOn.value = await api.window.setFullscreen(next)
+  } catch (err) {
+    toastError(err)
+  }
+}
+
+/* ----------------------------- mode persistence ---------------------------- */
+
+const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms))
+
+/**
+ * The editor is keyed by document path, so opening another note builds a fresh
+ * instance with fresh content (md-editor's incremental swap loses the preview
+ * text and scroll box in read-only mode). This replays the mode the reader had
+ * picked once that instance is on screen.
+ */
+async function restoreViewMode() {
+  if (!doc.current) return
+  viewRestoring = true
+  try {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      // The fresh instance finishes its own first render asynchronously, and it
+      // can reset the flags once the content lands — so re-apply until the DOM
+      // actually shows the requested mode.
+      await wait(attempt === 0 ? 50 : 100)
+      if (want.previewOnly) {
+        editorRef.value?.togglePreviewOnly(true)
+        previewOnlyOn.value = true
+        previewOn.value = true
+        const input = document.querySelector<HTMLElement>('.editor-host .md-editor-input-wrapper')
+        if (input && input.getBoundingClientRect().width < 1) return
+      } else if (want.html) {
+        editorRef.value?.toggleHtmlPreview(true)
+        htmlPreviewOn.value = true
+        return
+      } else {
+        editorRef.value?.togglePreview(want.preview)
+        previewOn.value = want.preview
+        return
+      }
+    }
+  } finally {
+    if (want.catalog) {
+      editorRef.value?.toggleCatalog(true)
+      catalogOn.value = true
+    }
+    // Let the freshly mounted instance finish emitting its default state before
+    // the mirroring handlers are allowed to overwrite the reader's choice again.
+    window.setTimeout(() => (viewRestoring = false), 240)
+  }
+}
+
+watch(
+  () => doc.current?.path,
+  () => {
+    void restoreViewMode()
+  }
+)
+
+/* ------------------------------ scroll helpers ---------------------------- */
+
+const showBackTop = ref(false)
+
+/** Tracks the active scroller so the back-to-top button only appears on demand. */
+function onPaneScroll(event: Event) {
+  const el = event.target as HTMLElement
+  if (!el?.classList) return
+  if (el.classList.contains('md-editor-preview-wrapper') || el.classList.contains('cm-scroller')) {
+    showBackTop.value = el.scrollTop > 280
+  }
+}
+
+function backToTop() {
+  const scrollers = document.querySelectorAll<HTMLElement>(
+    '.editor-host .md-editor-preview-wrapper, .editor-host .cm-scroller'
+  )
+  scrollers.forEach((el) => {
+    if (el.scrollTop > 0) el.scrollTo({ top: 0, behavior: 'smooth' })
+  })
+  showBackTop.value = false
+}
+
+// Previews resolve relative image paths against the note folder, so keep the
+// renderer's asset context in sync with the open document.
+watch(
+  () => [workspace.currentId, doc.current?.path] as const,
+  ([wsId, path]) => setAssetContext(wsId, path || ''),
+  { immediate: true }
+)
+const conflict = computed(() => doc.current?.gitState === 'conflict')
+
+let boundEditor: ExposeParam | null = null
+
+/**
+ * The editor only exists once a document is open (and is rebuilt for every
+ * document), so the event mirroring has to be attached to each new instance.
+ */
+function bindEditorApi() {
+  const editor = editorRef.value
+  if (!editor || editor === boundEditor) return
+  boundEditor = editor
+  // Mirror state changed from the outside (mobile toolbar, ESC from fullscreen).
+  // While a remount is being repaired, the reported state is the editor's own
+  // reset and must not overwrite what the reader picked.
+  editor.on('preview', (status) => {
+    previewOn.value = status
+    if (!viewRestoring) want.preview = status
+  })
+  editor.on('previewOnly', (status) => {
+    previewOnlyOn.value = status
+    if (!viewRestoring) want.previewOnly = status
+  })
+  editor.on('htmlPreview', (status) => {
+    htmlPreviewOn.value = status
+    if (!viewRestoring) want.html = status
+  })
+  editor.on('catalog', (status) => {
+    catalogOn.value = status
+    if (!viewRestoring) want.catalog = status
+  })
+  editor.on('pageFullscreen', (status) => (pageFullOn.value = status))
+}
+
+watch(editorRef, () => bindEditorApi(), { flush: 'post' })
+
+onMounted(() => {
+  bindEditorApi()
+  // Phones have no room for a split view, so start in edit-only mode there.
+  if (ui.isMobile) setPreview(false)
+  window.addEventListener('mdgn:export-pdf', openExportPdf)
+  window.addEventListener('keydown', onKeydown, true)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('mdgn:export-pdf', openExportPdf)
+  window.removeEventListener('keydown', onKeydown, true)
+})
+
+/** Escape leaves both the in-window and the native fullscreen view. */
+function onKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  if (!pageFullOn.value && !fullOn.value) return
+  const target = event.target as HTMLElement | null
+  // A dialog / menu owns Escape while it is open.
+  if (target?.closest?.('.q-dialog, .q-menu, .md-editor-dropdown, .md-editor-modal')) return
+  if (pageFullOn.value) setPageFull(false)
+  if (fullOn.value) void setFull(false)
+}
+
+/**
+ * The command palette dispatches this event; forward it to the official
+ * ExportPDF widget so its preview dialog opens. That widget owns the whole
+ * export flow (preview -> print -> save as PDF), exactly like the upstream demo.
+ */
+function openExportPdf() {
+  const button = document.querySelector<HTMLElement>(
+    '.editor-host .md-editor-toolbar-item[title="导出为PDF"]'
+  )
+  button?.click()
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+}
+
+/** Uploads pictures through the asset service and inserts relative references. */
+async function onUploadImg(files: File[], callback: (urls: string[]) => void) {
+  const wsId = workspace.currentId
+  if (!wsId) {
+    callback([])
+    return
+  }
+  const docPath = doc.current?.path || ''
+  const urls: string[] = []
+  for (const file of files) {
+    if (file.size > 10 * 1024 * 1024) {
+      toast('negative', `${file.name} 超过 10MB，已跳过`)
+      continue
+    }
+    try {
+      const base64 = await fileToBase64(file)
+      // The backend mirrors the note folder and prefixes the image name with the
+      // note id, so an image always sits next to (and is named after) its note.
+      const res = await api.asset.save(wsId, docPath, file.name, base64)
+      urls.push(noteRelativeAsset(docPath, res.path))
+    } catch (err) {
+      toastError(err)
+    }
+  }
+  callback(urls)
+  if (urls.length) {
+    toast('positive', `已插入 ${urls.length} 张图片`)
+    void tree.refresh(wsId)
+    void git.refreshQuiet(wsId)
+  }
+}
+
+/** The toolbar's save button always writes, even when nothing is dirty. */
+function onSaveClick() {
+  void doc.saveNow(true)
+}
+
+// The workspace top bar hosts the fullscreen commands and the read-only
+// preview toggle; expose them so it can drive them and mirror their state on
+// its own buttons.
+defineExpose({ setPageFull, setFull, pageFullOn, fullOn, setPreviewOnly, previewOnlyOn })
+
+const saveHint = computed(() => {
+  if (!doc.current) return ''
+  if (doc.saveError) return `保存失败·${doc.saveError}`
+  if (doc.saving) return '保存中…'
+  if (doc.dirty) return '未保存'
+  if (doc.lastSavedAt) {
+    const d = new Date(doc.lastSavedAt)
+    return `已保存 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+  return ''
+})
+</script>
+
+<template>
+  <div class="editor-pane">
+    <!-- Nothing is auto-created: the reader names the note in a dialog first,
+         so an empty folder never leaves "未命名" files behind. -->
+    <div v-if="!doc.current" class="empty-state">
+      <div class="empty-card">
+        <div class="empty-icon"><FileText :size="24" /></div>
+        <div class="empty-title">还没有打开的文章</div>
+        <div class="empty-text">新建一篇 Markdown，文件会直接写入本地文件夹。</div>
+        <div class="empty-actions">
+          <q-btn unelevated color="primary" no-caps @click="emit('new-doc')">
+            <FilePlus2 :size="15" style="margin-right: 6px" />
+            新建文章
+          </q-btn>
+          <q-btn
+            flat
+            color="primary"
+            no-caps
+            class="only-mobile"
+            @click="emit('open-sidebar')"
+          >
+            打开文件列表
+          </q-btn>
+        </div>
+      </div>
+    </div>
+
+    <template v-else>
+      <div class="pane-header doc-header">
+        <div class="doc-heading">
+          <span class="doc-title truncate">{{ title }}{{ dirtyMark }}</span>
+          <span class="doc-path truncate" :title="docLocation">{{ docLocation }}</span>
+          <button
+            class="icon-btn doc-rename only-desktop"
+            aria-label="重命名"
+            title="重命名"
+            @click="emit('rename')"
+          >
+            <Pencil :size="13" />
+          </button>
+        </div>
+        <span v-if="conflict" class="branch-chip" style="border-color: var(--danger); color: var(--danger)">
+          冲突待处理
+        </span>
+        <span class="topbar-spacer" />
+
+        <div class="doc-tools">
+          <button
+            v-show="!previewOnlyOn"
+            class="icon-btn"
+            aria-label="保存"
+            title="保存"
+            @click="onSaveClick"
+          >
+            <Save :size="16" />
+          </button>
+          <button
+            v-show="!previewOnlyOn"
+            class="icon-btn"
+            :class="{ 'icon-btn--active': previewOn }"
+            :aria-label="previewOn ? '关闭预览' : '打开预览'"
+            :title="previewOn ? '关闭预览' : '打开预览'"
+            @click="setPreview(!previewOn)"
+          >
+            <Columns2 :size="16" />
+          </button>
+          <button
+            v-show="!previewOnlyOn"
+            class="icon-btn only-desktop"
+            :class="{ 'icon-btn--active': htmlPreviewOn }"
+            :aria-label="htmlPreviewOn ? '关闭 HTML 预览' : 'HTML 预览'"
+            :title="htmlPreviewOn ? '关闭 HTML 预览' : 'HTML 预览'"
+            @click="setHtmlPreview(!htmlPreviewOn)"
+          >
+            <FileCode2 :size="16" />
+          </button>
+          <button
+            v-show="!previewOnlyOn"
+            class="icon-btn only-desktop"
+            aria-label="导出为PDF"
+            title="导出为PDF"
+            @click="openExportPdf"
+          >
+            <Printer :size="16" />
+          </button>
+          <button
+            class="icon-btn"
+            :class="{ 'icon-btn--active': catalogOn }"
+            :aria-label="catalogOn ? '关闭目录' : '目录'"
+            :title="catalogOn ? '关闭目录' : '目录'"
+            @click="setCatalog(!catalogOn)"
+          >
+            <ListTree :size="16" />
+          </button>
+        </div>
+      </div>
+
+      <div class="editor-host" :class="{ 'is-readonly': want.previewOnly }" @scroll.capture="onPaneScroll">
+        <MdEditor
+          id="md-editor"
+          ref="editorRef"
+          :key="doc.current?.path || 'no-doc'"
+          v-model="content"
+          :theme="ui.effectiveTheme"
+          :preview-theme="ui.previewTheme"
+          :code-theme="ui.codeTheme"
+          :toolbars="toolbars"
+          :footers="[]"
+          :no-prettier="false"
+          :no-upload-img="false"
+          :show-code-row-number="false"
+          :on-save="onSaveClick"
+          language="zh-CN"
+          :placeholder="'开始写点什么…'"
+          @on-upload-img="onUploadImg"
+          @on-save="onSaveClick"
+        >
+          <template #defToolbars>
+            <Mark title="高亮" />
+            <ExportPDF :model-value="content" />
+          </template>
+        </MdEditor>
+      </div>
+
+      <transition name="back-top">
+        <button
+          v-if="showBackTop"
+          class="back-to-top"
+          type="button"
+          aria-label="回到顶部"
+          title="回到顶部"
+          @click="backToTop"
+        >
+          <ArrowUp :size="16" />
+        </button>
+      </transition>
+
+      <div class="status-line">
+        <span>{{ doc.content.length }} 字符</span>
+        <span>·</span>
+        <span>{{ (doc.content.match(/^#+\s/gm) || []).length }} 个标题</span>
+        <span class="topbar-spacer" />
+        <span v-if="saveHint" class="save-hint" :class="{ 'text-negative': doc.saveError }">
+          <Check v-if="!doc.dirty && !doc.saving && !doc.saveError" :size="13" />
+          {{ saveHint }}
+        </span>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+/* The ExportPDF widget must stay mounted for the header's export button to
+   trigger its preview dialog, but its toolbar slot is hidden from view
+   (visibility, not display, so programmatic clicks still position right). */
+.editor-host :deep(.md-editor-toolbar-item[title='导出为PDF']) {
+  visibility: hidden;
+  pointer-events: none;
+}
+.doc-header {
+  gap: 6px;
+}
+/* The heading owns whatever the tools leave over: the title gets the full
+   width it needs and the path gives way first (it is belt-and-braces anyway —
+   the sidebar already shows the tree). */
+.doc-header .topbar-spacer {
+  flex: 0 0 auto;
+  width: 2px;
+}
+.doc-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.doc-title {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.2;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+/* Nothing exists on disk yet, so the way in is one explicit, named action. */
+.empty-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-top: 4px;
+}
+/* Rename is a title-level action, so it only shows while the heading is hovered
+   and keeps its slot to avoid shifting the path when it appears. */
+.doc-rename {
+  width: 22px;
+  height: 22px;
+  opacity: 0;
+  flex-shrink: 0;
+}
+.doc-heading:hover .doc-rename,
+.doc-rename:focus-visible {
+  opacity: 1;
+}
+.doc-path {
+  font-size: 11.5px;
+  color: var(--muted);
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 42%;
+}
+.save-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  margin-right: 4px;
+  white-space: nowrap;
+}
+.doc-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+/* Phones: the header also holds save / split / catalog, so the path is dropped
+   to a short tail and the title keeps the rest of the row. */
+@media (max-width: 767px) {
+  .doc-heading {
+    gap: 5px;
+  }
+  .doc-title {
+    font-size: 15px;
+  }
+  .doc-path {
+    font-size: 11px;
+    max-width: 34%;
+  }
+}
+/* Floating "back to top" sits above the status line, out of the text column. */
+.back-to-top {
+  position: absolute;
+  right: 26px;
+  bottom: 42px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  box-shadow: var(--shadow-card);
+  z-index: 30;
+  transition: color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+.back-to-top:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+.back-top-enter-active,
+.back-top-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+.back-top-enter-from,
+.back-top-leave-to {
+  opacity: 0;
+  transform: translateY(4px);
+}
+</style>
