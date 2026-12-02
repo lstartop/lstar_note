@@ -16,7 +16,6 @@ import {
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
 import { useUiStore } from '@/stores/ui'
-import { useGitStore } from '@/stores/git'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 interface Command {
@@ -28,7 +27,6 @@ interface Command {
 }
 
 const ui = useUiStore()
-const git = useGitStore()
 const workspace = useWorkspaceStore()
 const router = useRouter()
 

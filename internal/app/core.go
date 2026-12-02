@@ -31,12 +31,13 @@ func OK(data any) *Result { return &Result{Code: errs.CodeOK, Message: "ok", Dat
 func Fail(err error) *Result {
 	be := errs.From(err)
 	msg := be.Message
+	// Keep the underlying cause on every code, not just unknown ones: an
+	// actionable sentence like "写入笔记目录被系统拒绝" still says nothing about
+	// which file was refused, and that name is the only way to fix it.
+	if be.Err != nil && be.Err.Error() != be.Message {
+		msg = be.Message + "：" + be.Err.Error()
+	}
 	if be.Code == errs.CodeUnknown {
-		// Keep the underlying cause: without it a message like "初始化 Git
-		// 仓库失败" says nothing about why (permission, read-only volume...).
-		if be.Err != nil && be.Err.Error() != be.Message {
-			msg = be.Message + "：" + be.Err.Error()
-		}
 		msg = "操作失败：" + msg
 	}
 	return &Result{Code: be.Code, Message: msg, Data: nil}

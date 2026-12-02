@@ -33,6 +33,12 @@ type GitStatusResult struct {
 type PullResult struct {
 	Updated   []string `json:"updated"`
 	Conflicts []string `json:"conflicts"`
+	// Pushed reports that the commits this pull created (the local one taken
+	// before merging, and the merge commit itself) reached the remote.
+	// PushError is the reason they did not, so the UI can say "拉取完成，但提交
+	// 没上去" instead of silently leaving the work on the phone.
+	Pushed    bool   `json:"pushed"`
+	PushError string `json:"pushError"`
 }
 
 // PushResult reports the created commit.
@@ -132,9 +138,11 @@ func (s *GitService) Pull(wsID string, preCommit bool, autoResolve string) *Resu
 			}
 		}
 	}
-	token, _ := s.core.token(ctx.ws.Git.Provider, s.core.loginFor(ctx.ws.Git.Provider))
+	branch := s.branchOf(ctx)
+	login := s.core.loginFor(ctx.ws.Git.Provider)
+	token, _ := s.core.token(ctx.ws.Git.Provider, login)
 	s.core.progress("merging", 20)
-	updated, conflicts, perr := ctx.repo.Pull(s.branchOf(ctx), token, ctx.ws.Git.Provider, s.core.loginFor(ctx.ws.Git.Provider), autoResolve)
+	updated, conflicts, perr := ctx.repo.Pull(branch, token, ctx.ws.Git.Provider, login, autoResolve)
 	s.core.progress("merging", 100)
 	if perr != nil && len(conflicts) == 0 {
 		return Fail(perr)
@@ -145,10 +153,34 @@ func (s *GitService) Pull(wsID string, preCommit bool, autoResolve string) *Resu
 	if updated == nil {
 		updated = []string{}
 	}
+	// Tell the editor that the files it may be showing were rewritten, so a
+	// pull never leaves an old buffer in front of fresh content.
+	for _, rel := range updated {
+		s.core.notifyChanged(rel)
+	}
 	if conflicts == nil {
 		conflicts = []string{}
 	}
-	return OK(PullResult{Updated: updated, Conflicts: conflicts})
+	out := PullResult{Updated: updated, Conflicts: conflicts}
+	// "提交并拉取" means the commit really goes up. Committing locally and
+	// stopping there left the note on the phone while the reader believed it
+	// had been synced — and the next pull saw the same files as new local
+	// changes all over again.
+	if preCommit && len(conflicts) == 0 && !ctx.repo.HeadHash().IsZero() {
+		// A brand-new repository has no origin/<branch> yet, so "ahead" cannot
+		// be measured: the very first push is exactly what is missing there.
+		_, hasRemoteRef := ctx.repo.RemoteBranch(branch)
+		if !hasRemoteRef || ctx.repo.Ahead(branch) > 0 {
+			if err := ctx.repo.Push(branch, token, ctx.ws.Git.Provider, login); err != nil {
+				out.PushError = err.Error()
+				s.emitSync(false, "拉取完成，但本地提交没有推送上去")
+			} else {
+				out.Pushed = true
+				s.emitSync(true, "已提交并推送")
+			}
+		}
+	}
+	return OK(out)
 }
 
 // ResetToRemote discards uncommitted local modifications and rewrites the

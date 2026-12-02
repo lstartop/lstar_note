@@ -17,18 +17,23 @@ import (
 )
 
 // androidAppID is the applicationId in build/android/app/build.gradle. It is
-// only used to build the well-known path for the app-scoped external directory
-// when MainActivity has not written its marker file yet.
+// only used to build the well-known path for the app-scoped directories when
+// MainActivity has not written its marker file yet.
 const androidAppID = "com.wails.app"
 
 // androidStorageRoot is the user-visible shared storage root.
 const androidStorageRoot = "/storage/emulated/0"
 
-// androidDocumentsRoot is the shared Documents folder. Anything written here is
-// reachable by system file managers, USB mounts and desktop sync tools, but
-// Android 11+ only allows it once the user grants "all files access"
-// (MANAGE_EXTERNAL_STORAGE). Writes fail with EACCES until then, which is why
-// the folder is probed before a workspace is created.
+// androidMediaRoot holds the app-specific media directories. Unlike Documents
+// this is owned by the app: Android creates "<pkg>" under Android/media for us
+// and never asks for "all files access", so writes simply work. It is also the
+// one app directory a file manager can still browse on Android 11+ (Android/data
+// is hidden there), which is why the notes live here.
+const androidMediaRoot = androidStorageRoot + "/Android/media"
+
+// androidDocumentsRoot is the shared Documents folder. This build never writes
+// there (it would need "all files access"), so the path is only used to
+// recognise workspace records left by older versions.
 const androidDocumentsRoot = androidStorageRoot + "/Documents"
 
 // defaultNotesDirName is the single, fixed notes folder on Android. Choosing a
@@ -37,9 +42,7 @@ const androidDocumentsRoot = androidStorageRoot + "/Documents"
 // more reliable.
 const defaultNotesDirName = "lstarnote"
 
-// legacyNotesDirName was the folder name before the location was fixed. It is
-// renamed in place the first time the new folder is used, so existing notes
-// keep working without the reader moving anything.
+// legacyNotesDirName was the folder name before the location was fixed.
 const legacyNotesDirName = "Lstar Note"
 
 // externalMarkerFile is written by MainActivity.onCreate with the path that
@@ -47,9 +50,12 @@ const legacyNotesDirName = "Lstar Note"
 // not something Go can guess reliably).
 const externalMarkerFile = "external-dir.txt"
 
+// mediaMarkerFile is the same for getExternalMediaDirs()[0].
+const mediaMarkerFile = "external-media-dir.txt"
+
 // externalFilesDir returns the app's external files directory, falling back to
 // the well-known path when the marker is missing (first launch, blocked
-// external storage).
+// external storage). It stores git metadata, not notes.
 func externalFilesDir() string {
 	if base := application.Android.StoragePath(); base != "" {
 		if raw, err := os.ReadFile(filepath.Join(base, externalMarkerFile)); err == nil {
@@ -61,126 +67,50 @@ func externalFilesDir() string {
 	return filepath.Join(androidStorageRoot, "Android", "data", androidAppID, "files")
 }
 
-// sharedNotesRoot is the fixed notes folder: user-visible and copiable.
+// externalMediaDir returns <shared>/Android/media/<pkg>: writable without any
+// permission, and visible to system file managers and USB mounts.
+func externalMediaDir() string {
+	if base := application.Android.StoragePath(); base != "" {
+		if raw, err := os.ReadFile(filepath.Join(base, mediaMarkerFile)); err == nil {
+			if p := strings.TrimSpace(string(raw)); p != "" {
+				return p
+			}
+		}
+	}
+	return filepath.Join(androidMediaRoot, androidAppID)
+}
+
+// sharedNotesRoot is the fixed notes folder: always writable, always visible.
 func sharedNotesRoot() string {
-	return filepath.Join(androidDocumentsRoot, defaultNotesDirName)
+	return filepath.Join(externalMediaDir(), defaultNotesDirName)
 }
 
-// privateNotesDirs lists the app-scoped folders an earlier build fell back to
-// when shared storage was not writable. Only the one-time migration below reads
-// from them; nothing is ever written there any more.
-func privateNotesDirs() []string {
-	out := []string{filepath.Join(externalFilesDir(), "Notes")}
-	if p := application.Android.StoragePath(); p != "" {
-		out = append(out, filepath.Join(p, "Notes"))
-	}
-	return out
-}
+// defaultNotesRootPath is the fixed folder without creating or repairing it, so
+// the launch check can look at a leftover folder before anything touches it.
+func defaultNotesRootPath() string { return sharedNotesRoot() }
 
-// migrateLegacyNotesRoot renames the old "Lstar Note" folder to the fixed name
-// so readers who already have notes do not end up with two separate libraries.
-// It returns the old path, the new path and whether a rename actually happened;
-// the caller uses that to repoint recorded workspaces. A failure is harmless:
-// the new folder is simply created empty.
-func migrateLegacyNotesRoot() (string, string, bool) {
-	dst := sharedNotesRoot()
-	if _, err := os.Stat(dst); err == nil {
-		return "", "", false
+// legacyNotesRoots lists the folders an older build used on Android. The new
+// build never writes there (Documents needs "all files access"), so workspace
+// records pointing at them are dropped instead of being opened into a folder
+// that answers EACCES on the first save.
+func legacyNotesRoots() []string {
+	return []string{
+		filepath.Join(androidDocumentsRoot, defaultNotesDirName),
+		filepath.Join(androidDocumentsRoot, legacyNotesDirName),
 	}
-	old := filepath.Join(androidDocumentsRoot, legacyNotesDirName)
-	info, err := os.Stat(old)
-	if err != nil || !info.IsDir() {
-		return "", "", false
-	}
-	if err := os.Rename(old, dst); err != nil {
-		return "", "", false
-	}
-	return old, dst, true
-}
-
-// migrateRelocatedNotesRoot moves notes that an earlier build wrote into an
-// app-private folder back under Documents, so a library that appeared to have
-// moved shows up again at the documented path. Existing files are never
-// overwritten and a `.git` is never copied — the destination keeps its own
-// repository and the restored notes simply arrive as untracked files.
-func migrateRelocatedNotesRoot() (string, string, bool) {
-	src := ""
-	for _, dir := range privateNotesDirs() {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() && hasEntries(dir) {
-			src = dir
-			break
-		}
-	}
-	if src == "" {
-		return "", "", false
-	}
-	dst := sharedNotesRoot()
-	if err := os.MkdirAll(dst, 0o755); err != nil {
-		return "", "", false
-	}
-	// Without "all files access" the destination is not writable; leaving the
-	// notes where they are beats a half-finished move.
-	probe := filepath.Join(dst, ".mdgn-write-test")
-	if err := os.WriteFile(probe, []byte("ok"), 0o644); err != nil {
-		return "", "", false
-	}
-	_ = os.Remove(probe)
-
-	moved := false
-	entries, _ := os.ReadDir(src)
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-		target := filepath.Join(dst, name)
-		if _, err := os.Stat(target); err == nil {
-			continue
-		}
-		if err := os.Rename(filepath.Join(src, name), target); err != nil {
-			continue
-		}
-		moved = true
-	}
-	if !moved {
-		return "", "", false
-	}
-	return src, dst, true
-}
-
-// hasEntries reports whether dir holds anything besides dot entries.
-func hasEntries(dir string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		if !strings.HasPrefix(entry.Name(), ".") {
-			return true
-		}
-	}
-	return false
 }
 
 // ensureDefaultNotesRoot returns the one fixed notes folder.
 //
-// The location is a promise: notes always live in Documents/lstarnote, where
-// every file manager and USB mount can see them. Earlier builds fell back to an
-// app-private folder whenever shared storage was not writable, which made the
-// library look like it had moved. That fallback is gone — a missing "all files
-// access" grant now surfaces as one actionable error instead of a different
-// path.
+// The location is a promise: notes always live in
+// Android/media/com.wails.app/lstarnote, where the app can write without any
+// permission and a file manager can still find them. Creation is the only work
+// needed on a healthy install; a folder left by another install (or a corrupted
+// one) is moved aside and rebuilt, so a stale entry can never block writing.
 func ensureDefaultNotesRoot() (string, error) {
-	_, _, _ = migrateLegacyNotesRoot()
-	_, _, _ = migrateRelocatedNotesRoot()
-
 	root := sharedNotesRoot()
 	err := prepareNotesFolder(root)
 	if err != nil {
-		// The folder exists but is not ours to write into (a reinstall gives
-		// the app a new uid, and the old entry then answers EACCES/EPERM for
-		// everything inside). Move the whole entry aside and start a fresh one,
-		// which is exactly the fix the reader was applying by hand.
 		if rerr := recoverNotesFolder(root); rerr == nil {
 			err = prepareNotesFolder(root)
 		}
@@ -194,30 +124,23 @@ func ensureDefaultNotesRoot() (string, error) {
 	return root, nil
 }
 
-// prepareNotesFolder creates the folder if needed and proves it is writable, so
-// a folder that exists but cannot be written into is caught before any note is
-// touched.
-
-// notesRootError explains the two ways writing can be refused, in the order
-// they actually happen. "All files access" is missing on a fresh install, while
-// a folder left behind by an earlier install belongs to a uid the system no
-// longer grants us — that one cannot be fixed by a permission switch, and
-// telling the reader to look for one sends them in circles.
+// notesRootError explains a folder the app cannot write. Both the folder and
+// its parent belong to the app, so this is no longer a permission question: the
+// entry is either corrupted or held by a file of the same name.
 func notesRootError(err error) error {
 	if errors.Is(err, fs.ErrPermission) || os.IsPermission(err) || errors.Is(err, errFolderHoldsNotes) {
 		return errs.New(errs.CodePathInvalid,
-			"无法写入 Documents/lstarnote：若未开启「所有文件访问」权限，请在系统设置里为 Lstar Note 开启；"+
-				"若已开启，说明该目录由旧版本创建、系统已收回写入权，请用文件管理器删除 Documents/lstarnote 后重试")
+			"无法写入笔记目录（Android/media/com.wails.app/lstarnote）：该目录已被占用或损坏，"+
+				"请重启应用重试；如果仍然失败，用文件管理器删除该目录后再打开")
 	}
-	return errs.Wrap(errs.CodeUnknown, "无法准备笔记目录 Documents/lstarnote", err)
+	return errs.Wrap(errs.CodeUnknown, "无法准备笔记目录 Android/media/com.wails.app/lstarnote", err)
 }
 
 // ensureRepoUsable opens the folder's own repository before the reader taps
 // 开始写笔记, so a damaged one is repaired now instead of failing the first
 // write. On Android the metadata lives in app-private storage (see
 // internal/app/gitdir_android.go), so a `.git` left in the notes folder by an
-// older install is irrelevant here: it is never read, renamed or deleted, which
-// is the only thing that works once the system has taken away access to it.
+// older install is irrelevant here: it is never read, renamed or deleted.
 func ensureRepoUsable(root string) error {
 	if _, err := gitx.Open(root, "main", true); err != nil {
 		return err
@@ -233,7 +156,8 @@ func platformDirSupported() bool { return false }
 
 // isAppPrivatePath reports whether p lives somewhere the system file manager
 // refuses to browse. Since Android 11 both Android/data and Android/obb are
-// off-limits to DocumentsUI, so handing those URIs over opens nothing.
+// off-limits to DocumentsUI, so handing those URIs over opens nothing;
+// Android/media stays browsable, which is why the notes live there.
 func isAppPrivatePath(p string) bool {
 	clean := filepath.ToSlash(filepath.Clean(p))
 	if !strings.HasPrefix(clean, androidStorageRoot+"/") {
@@ -256,7 +180,7 @@ func revealAndroid(root string, isDir bool, target string) *Result {
 	_ = target
 	clean := filepath.ToSlash(filepath.Clean(root))
 	if isAppPrivatePath(clean) {
-		return Fail(errors.New("笔记在应用私有目录，文件管理器无法打开；开启「所有文件访问」后可存到 Documents/lstarnote"))
+		return Fail(errors.New("笔记在应用私有目录，文件管理器无法打开"))
 	}
 	rel := strings.TrimPrefix(clean, androidStorageRoot+"/")
 	// PathEscape percent-encodes both the separators and the spaces, which the

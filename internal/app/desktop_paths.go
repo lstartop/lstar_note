@@ -12,6 +12,10 @@ func defaultNotesRoot() string {
 	return home + "/MD-Git-Notes"
 }
 
+// defaultNotesRootPath is defaultNotesRoot without any filesystem work, for the
+// launch check that must not create or repair anything.
+func defaultNotesRootPath() string { return defaultNotesRoot() }
+
 // ensureDefaultNotesRoot leaves folder creation to the caller on desktop: the
 // path is only a suggestion for the clone dialog and for opening a workspace,
 // both of which create what they need.
@@ -19,12 +23,9 @@ func ensureDefaultNotesRoot() (string, error) {
 	return defaultNotesRoot(), nil
 }
 
-// migrateLegacyNotesRoot is Android-only: desktop folders were never renamed.
-func migrateLegacyNotesRoot() (string, string, bool) { return "", "", false }
-
-// migrateRelocatedNotesRoot is Android-only: the desktop build never had an
-// app-private fallback folder to move notes back from.
-func migrateRelocatedNotesRoot() (string, string, bool) { return "", "", false }
+// legacyNotesRoots is Android-only: desktop folders are picked by the reader
+// and none of them is ever considered stale.
+func legacyNotesRoots() []string { return nil }
 
 // platformDirSupported reports whether a native folder picker exists.
 func platformDirSupported() bool { return true }

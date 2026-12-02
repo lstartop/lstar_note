@@ -101,7 +101,10 @@ func Open(root, branch string, init bool) (*Repo, error) {
 			}
 		}
 		if err != nil {
-			return nil, errs.Wrap(errs.CodeUnknown, "初始化 Git 仓库失败，请确认笔记目录 Documents/lstarnote 可写后重试", err)
+			// The metadata may live outside the notes folder (Android keeps it
+			// in app-private storage), so the message must not claim the notes
+			// folder is the only place that can be unwritable.
+			return nil, errs.Wrap(errs.CodeUnknown, "初始化 Git 仓库失败", err)
 		}
 		if branch == "" {
 			branch = "main"
@@ -112,6 +115,7 @@ func Open(root, branch string, init bool) (*Repo, error) {
 	}
 	repo := &Repo{root: root, repo: r}
 	repo.repairDanglingHead(branch)
+	repo.repairStaleIndex()
 	return repo, nil
 }
 
@@ -151,6 +155,88 @@ func (r *Repo) pointHeadAt(branch string) error {
 		return nil
 	}
 	return r.repo.Storer.SetReference(plumbing.NewSymbolicReference(plumbing.HEAD, want))
+}
+
+// resetIndex rewrites the index from commit while leaving every file on disk
+// exactly as it is (git's "mixed reset"). It is how a pull makes its own writes
+// count as tracked instead of as pending local changes.
+func (r *Repo) resetIndex(commit plumbing.Hash) error {
+	w, err := r.repo.Worktree()
+	if err != nil {
+		return errs.Wrap(errs.CodeUnknown, "读取工作区失败", err)
+	}
+	if err := w.Reset(&git.ResetOptions{Commit: commit, Mode: git.MixedReset}); err != nil {
+		return errs.Wrap(errs.CodeUnknown, "同步本地索引失败", err)
+	}
+	return nil
+}
+
+// repairStaleIndex clears staged differences that the working tree does not
+// actually have.
+//
+// Every pull that fast-forwarded used to move the branch without rewriting the
+// index, so the files it had just written were reported as new or modified
+// local changes even though the disk matched the new head. That state survives
+// in workspaces created before the fix, and it is not a change a user can act
+// on: committing it would produce an empty commit. This runs once per open and
+// rebuilds the index from HEAD only when every staged entry already matches
+// HEAD byte for byte — so nothing can be lost, and a library that showed a red
+// dot everywhere is clean the next time the app starts.
+func (r *Repo) repairStaleIndex() {
+	head, err := r.repo.Head()
+	if err != nil {
+		return
+	}
+	w, err := r.repo.Worktree()
+	if err != nil {
+		return
+	}
+	st, err := w.Status()
+	if err != nil || st.IsClean() {
+		return
+	}
+	commit, err := r.repo.CommitObject(head.Hash())
+	if err != nil {
+		return
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return
+	}
+	stale := 0
+	for p, s := range st {
+		if s.Staging == git.Unmodified && s.Worktree == git.Unmodified {
+			continue
+		}
+		// A merge in progress is a real state; never rewrite it.
+		if s.Staging == git.UpdatedButUnmerged || s.Worktree == git.UpdatedButUnmerged {
+			return
+		}
+		untracked := s.Staging == git.Untracked || s.Worktree == git.Untracked
+		file, err := tree.File(filepath.ToSlash(p))
+		if err != nil {
+			if untracked {
+				// A note HEAD never had: a genuine addition, and a mixed
+				// reset leaves it exactly where it is.
+				continue
+			}
+			// Staged but unknown to HEAD: a genuine addition.
+			return
+		}
+		content, err := file.Contents()
+		if err != nil {
+			return
+		}
+		raw, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(p)))
+		if err != nil || string(raw) != content {
+			return
+		}
+		stale++
+	}
+	if stale == 0 {
+		return
+	}
+	_ = r.resetIndex(head.Hash())
 }
 
 // isBrokenGitDir reports whether the metadata folder exists but lacks the
@@ -393,7 +479,7 @@ func (r *Repo) RestoreFile(rel string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return "", errs.Wrap(errs.CodePathInvalid, "写入文件失败", err)
 	}
-	if err := os.WriteFile(target, []byte(contents), 0o644); err != nil {
+	if err := writeNoteFile(target, []byte(contents)); err != nil {
 		return "", errs.Wrap(errs.CodePathInvalid, "写入文件失败", err)
 	}
 	return contents, nil
@@ -660,7 +746,7 @@ func (r *Repo) Message(changes []Change, index *workspace.Index) string {
 		return strings.TrimPrefix(lines[0], "- ")
 	}
 	var b strings.Builder
-	b.WriteString("同步 " + itoa(len(changes)) + " 项变更\n\n")
+	b.WriteString("同步 " + strconv.Itoa(len(changes)) + " 项变更\n\n")
 	limit := len(lines)
 	if limit > 20 {
 		limit = 20
@@ -670,7 +756,7 @@ func (r *Repo) Message(changes []Change, index *workspace.Index) string {
 		b.WriteString("\n")
 	}
 	if len(lines) > 20 {
-		b.WriteString("- ... 其余 " + itoa(len(lines)-20) + " 项\n")
+		b.WriteString("- ... 其余 " + strconv.Itoa(len(lines)-20) + " 项\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -755,6 +841,12 @@ func (r *Repo) StatusPayload(index *workspace.Index, branch string) (Status, err
 	return st, nil
 }
 
+// Ahead returns how many local commits the remote branch has not seen yet.
+func (r *Repo) Ahead(branch string) int {
+	ahead, _ := r.aheadBehind(branch)
+	return ahead
+}
+
 func (r *Repo) aheadBehind(branch string) (int, int) {
 	local, err := r.repo.Head()
 	if err != nil {
@@ -799,16 +891,4 @@ func reachable(repo *git.Repository, from plumbing.Hash, limit int) map[plumbing
 		}
 	}
 	return set
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	digits := ""
-	for n > 0 {
-		digits = string(rune('0'+n%10)) + digits
-		n /= 10
-	}
-	return digits
 }

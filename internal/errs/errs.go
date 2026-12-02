@@ -13,6 +13,11 @@ const (
 	CodeNotFound     = 1002
 	CodeTitleInvalid = 1003
 	CodeNameConflict = 1004
+	// CodeFolderBlocked says the notes folder itself is unusable: it cannot be
+	// written, or holds an entry the app may not overwrite. The UI offers to
+	// empty the folder (renamed aside, never deleted) and pull it back down,
+	// which is the only repair that works.
+	CodeFolderBlocked = 1005
 
 	CodeNotLoggedIn  = 2001
 	CodeTokenInvalid = 2002

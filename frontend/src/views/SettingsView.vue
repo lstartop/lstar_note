@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, BookOpen, Database, FolderOpen, Info, Keyboard, Monitor, MoonStar, RefreshCw, ShieldCheck, Sun } from 'lucide-vue-next'
 import { Browser } from '@wailsio/runtime'
 import { isAndroid } from '@/utils/platform'
-import { canUseSharedStorage, requestSharedAccess } from '@/utils/androidHost'
-import { askSharedAccess } from '@/stores/notesFolder'
 import { api } from '@/api/client'
 import BrandMark from '@/components/BrandMark.vue'
 import MenuSelect from '@/components/MenuSelect.vue'
@@ -22,28 +20,9 @@ const clearing = ref(false)
 const syntaxOpen = ref(false)
 const fontDraft = ref(ui.fontFamily)
 const branchDraft = ref(ui.defaultBranch)
-/** Android: whether shared storage is writable (drives the folder badge). */
-const sharedReady = ref(true)
 
-onMounted(async () => {
-  if (!isAndroid) return
-  sharedReady.value = canUseSharedStorage()
-})
-
-/**
- * Android keeps one fixed notes folder, so the path is a constant there; the
- * badge only reports whether it can actually be written right now.
- */
-const folderLocation = computed(() => {
-  if (!isAndroid) return workspace.current?.localPath || ''
-  return 'Documents/lstarnote'
-})
-const folderState = computed(() => {
-  if (!isAndroid) return null
-  return sharedReady.value
-    ? { label: '可读写', tone: 'ok' as const }
-    : { label: '需要存储权限', tone: 'warn' as const }
-})
+/** The folder the notes are actually in; empty before a workspace exists. */
+const folderLocation = computed(() => workspace.current?.localPath || '')
 
 /** Opens the current workspace folder in the system file manager. */
 async function openFolder() {
@@ -54,22 +33,6 @@ async function openFolder() {
   } catch (err) {
     toastError(err)
   }
-}
-
-/**
- * Asks for "all files access" and refreshes everything that depends on it.
- * Resolves true when shared storage became writable.
- */
-async function grantAccess(): Promise<boolean> {
-  const wants = await askSharedAccess()
-  if (!wants) return false
-  const granted = await requestSharedAccess()
-  sharedReady.value = canUseSharedStorage()
-  if (!granted || !sharedReady.value) {
-    toast('warning', '还没拿到权限，笔记仍保存在应用自己的目录里')
-    return false
-  }
-  return true
 }
 
 /** Only the shortcuts the app actually binds. */
@@ -232,17 +195,12 @@ function updateBranch() {
       <section class="settings-card">
         <div class="card-head"><FolderOpen :size="16" /> 笔记位置</div>
 
-        <!-- Android: one fixed folder, no picker and no "open folder" button.
-             The badge only reports whether it is writable yet; desktop keeps
-             the workspace path plus the reveal action, exactly as before. -->
+        <!-- Android: one fixed folder that the app owns, so there is nothing
+             to authorize and nothing to pick; the row only names the path.
+             Desktop keeps the workspace path plus the reveal action. -->
         <div class="setting-row">
           <div style="min-width: 0">
-            <div class="setting-name">
-              当前工作区
-              <span v-if="folderState" class="folder-badge" :class="folderState.tone">
-                {{ folderState.label }}
-              </span>
-            </div>
+            <div class="setting-name">当前工作区</div>
             <div class="setting-desc truncate" :title="folderLocation">
               {{ folderLocation || '尚未创建工作区' }}
             </div>
@@ -250,24 +208,6 @@ function updateBranch() {
           <div v-if="!isAndroid && workspace.current" class="row-gap-8" style="flex: none">
             <q-btn flat dense no-caps size="sm" label="打开目录" @click="openFolder" />
           </div>
-        </div>
-
-        <div v-if="isAndroid && !sharedReady" class="setting-row">
-          <div style="min-width: 0">
-            <div class="setting-name">存储权限</div>
-            <div class="setting-desc">
-              开启「所有文件访问」后，笔记会保存到 Documents/lstarnote，文件管理器、数据线和同步工具都能直接访问。
-            </div>
-          </div>
-          <q-btn
-            unelevated
-            dense
-            no-caps
-            size="sm"
-            color="primary"
-            label="开启权限"
-            @click="grantAccess()"
-          />
         </div>
       </section>
 

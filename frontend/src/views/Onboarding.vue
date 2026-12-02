@@ -4,13 +4,13 @@ import { useRouter } from 'vue-router'
 import { ArrowRight, Cloud, FolderOpen, Github, History, KeyRound, PenLine, X } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { toast, toastError } from '@/stores/ui'
+import { toastError } from '@/stores/ui'
 import AccountDialog from '@/components/AccountDialog.vue'
 import appIcon from '@/assets/app-icon.png'
 import { isAndroid, isDesktop, prettyPath } from '@/utils/platform'
 import { api } from '@/api/client'
-import { canUseSharedStorage, requestSharedAccess } from '@/utils/androidHost'
-import { askSharedAccess } from '@/stores/notesFolder'
+import type { FolderInspection } from '@/api/types'
+import { askClearExistingNotes, offerFolderReset } from '@/utils/folderRepair'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -20,12 +20,9 @@ const accountOpen = ref(false)
 const cloneOpen = ref(false)
 const cloneUrl = ref('')
 const cloneDest = ref('')
-const provider = ref<'github' | 'gitee'>('github')
 const busy = ref(false)
 /** Where the default notes folder lives; shown so the path is never a mystery. */
 const notesRoot = ref('')
-/** Android: false while Documents/lstarnote is not writable yet. */
-const sharedReady = ref(true)
 
 const accounts = computed(() => auth.accounts)
 const recent = computed(() => workspace.recent.filter((w) => w.mode !== 'missing'))
@@ -33,14 +30,51 @@ const recent = computed(() => workspace.recent.filter((w) => w.mode !== 'missing
 onMounted(async () => {
   if (!workspace.booted) await workspace.loadAll()
   if (!auth.accounts.length) await auth.load()
-  if (isAndroid) sharedReady.value = canUseSharedStorage()
+  // Before anything else on a phone: the fixed folder may be a leftover from a
+  // previous install that the system no longer lets this one write into. Ask
+  // now, once, instead of failing later on the first pull or save.
+  await checkNotesFolder()
+  await refreshNotesRoot()
+})
+
+/** Reads the default folder without creating or repairing it. */
+async function inspectDefaultFolder(): Promise<FolderInspection | null> {
+  try {
+    return await api.workspace.inspectFolder('')
+  } catch {
+    return null
+  }
+}
+
+async function refreshNotesRoot() {
   try {
     notesRoot.value = await api.workspace.defaultRoot()
     cloneDest.value = notesRoot.value
   } catch {
     cloneDest.value = ''
   }
-})
+}
+
+/**
+ * Android launch: if the fixed folder already holds something, say so and let
+ * the reader choose. A folder that cannot be written into can only be used
+ * after it is cleared (the old tree is kept aside), while a writable one may
+ * well be a library worth keeping.
+ */
+async function checkNotesFolder() {
+  if (!isAndroid) return
+  // Only when there is no usable workspace: otherwise the app opens it
+  // directly and WorkspaceView runs the same check against that folder.
+  if (workspace.list.some((w) => w.mode !== 'missing')) return
+  const report = await inspectDefaultFolder()
+  if (!report) return
+  if (report.needsReset) {
+    await offerFolderReset(report, false)
+    return
+  }
+  if (!report.exists || report.entries === 0) return
+  await askClearExistingNotes(report)
+}
 
 /** Opens the created workspace, or reports why it could not be opened. */
 async function enter(ws: Awaited<ReturnType<typeof workspace.createLocal>>) {
@@ -48,40 +82,20 @@ async function enter(ws: Awaited<ReturnType<typeof workspace.createLocal>>) {
 }
 
 async function openLocal() {
+  // If the launch check was dismissed, the button must still offer the repair
+  // instead of ending in "该目录不可写".
+  if (isAndroid) {
+    const report = await inspectDefaultFolder()
+    if (report?.needsReset) {
+      if (!(await offerFolderReset(report, false))) return
+      await refreshNotesRoot()
+    }
+  }
   // Phones have no folder picker: the store opens the fixed notes folder
-  // (Documents/lstarnote) and reports a permission error when it is not
-  // writable. Desktop still shows the native dialog.
+  // (Android/media/com.wails.app/lstarnote), which the app owns. Desktop still
+  // shows the native dialog.
   const ws = await workspace.createLocal()
-  if (!ws && isAndroid) {
-    // The fixed folder is the only location now, so a failed open is almost
-    // always the missing "all files access" grant: offer it right here instead
-    // of leaving the reader with an error toast.
-    await enableShared()
-  }
   await enter(ws)
-}
-
-/**
- * Android only: the default folder can only be Documents once "all files
- * access" is granted, so offer that straight from the path hint instead of
- * making the reader dig through settings first.
- */
-async function enableShared() {
-  if (sharedReady.value || !isAndroid) return
-  if (!(await askSharedAccess())) return
-  if (!(await requestSharedAccess())) {
-    toast('warning', '还没拿到「所有文件访问」权限')
-    return
-  }
-  sharedReady.value = canUseSharedStorage()
-  try {
-    // Refresh the resolved path: it moves to Documents/lstarnote once the
-    // permission is there, and the clone dialog derives its parent from it.
-    notesRoot.value = await api.workspace.defaultRoot()
-  } catch {
-    /* keep the previous text */
-  }
-  if (sharedReady.value) toast('positive', '已可保存到 Documents/lstarnote')
 }
 
 /** Desktop only: pick the parent folder the repository is cloned into. */
@@ -97,8 +111,8 @@ async function chooseCloneDest() {
 /**
  * Phones have one fixed storage location, so the clone destination is derived
  * instead of asked for: the repository becomes a sibling of the notes folder
- * (Documents/<repo>) — nesting it inside Documents/lstarnote would put one git
- * repository inside another.
+ * (Android/media/com.wails.app/<repo>) — nesting it inside lstarnote would put
+ * one git repository inside another.
  */
 async function cloneParentDir() {
   let root = notesRoot.value
@@ -109,10 +123,6 @@ async function cloneParentDir() {
 
 async function doClone() {
   if (!cloneUrl.value.trim()) return
-  if (isAndroid && !sharedReady.value) {
-    toast('warning', '请先开启存储权限，克隆的笔记才能存到「文档」里')
-    return
-  }
   busy.value = true
   try {
     const dest = isAndroid ? await cloneParentDir() : cloneDest.value
@@ -167,10 +177,9 @@ async function onLoggedOut() {
           <PenLine :size="17" style="margin-right: 7px" />
           开始写笔记
         </q-btn>
-        <div class="store-hint" :class="{ actionable: !sharedReady }" @click="enableShared">
+        <div class="store-hint">
           <FolderOpen :size="13" />
-          <span class="truncate">笔记保存在 {{ notesRoot ? prettyPath(notesRoot) : 'Documents/lstarnote' }}</span>
-          <span v-if="!sharedReady" class="hint-link">需开启存储权限</span>
+          <span class="truncate">笔记保存在 {{ notesRoot ? prettyPath(notesRoot) : 'Android/media/com.wails.app/lstarnote' }}</span>
         </div>
         <!-- Same visual weight as the desktop choice card: a full-width row
              with icon, title and a one-line explanation. -->
@@ -178,7 +187,7 @@ async function onLoggedOut() {
           <span class="clone-icon"><Cloud :size="19" /></span>
           <span class="clone-body">
             <span class="clone-title">克隆远端仓库</span>
-            <span class="clone-text">从 GitHub / Gitee 克隆到 Documents</span>
+            <span class="clone-text">从 GitHub / Gitee 克隆到手机</span>
           </span>
           <ArrowRight :size="17" class="clone-arrow" />
         </button>
@@ -188,14 +197,8 @@ async function onLoggedOut() {
         <button class="choice-card" @click="openLocal">
           <div class="choice-icon"><FolderOpen :size="22" /></div>
           <div class="choice-body">
-            <div class="choice-title">{{ isDesktop ? '打开本地文件夹' : '使用默认文件夹' }}</div>
-            <div class="choice-text">
-              {{
-                isDesktop
-                  ? '选择一个已有目录，立即开始写作；缺少 .git 时会自动初始化。'
-                  : '笔记存放在应用专属目录，系统文件管理器可直接浏览；缺少 .git 时会自动初始化。'
-              }}
-            </div>
+            <div class="choice-title">打开本地文件夹</div>
+            <div class="choice-text">选择一个已有目录，立即开始写作；缺少 .git 时会自动初始化。</div>
           </div>
           <ArrowRight :size="17" class="choice-arrow" />
         </button>
@@ -210,7 +213,9 @@ async function onLoggedOut() {
         </button>
       </div>
 
-      <section v-if="recent.length" class="recent">
+      <!-- Desktop keeps the recent list; on a phone there is one fixed folder,
+           so a list of past folders is only noise. -->
+      <section v-if="isDesktop && recent.length" class="recent">
         <div class="section-label"><History :size="14" /> 最近打开</div>
         <div class="recent-list">
           <button v-for="item in recent" :key="item.id" class="recent-item" @click="openRecent(item.id)">
@@ -352,14 +357,6 @@ async function onLoggedOut() {
   font-size: 11.5px;
   color: var(--muted);
   padding: 0 2px;
-}
-.store-hint.actionable {
-  cursor: pointer;
-}
-.hint-link {
-  flex: none;
-  color: var(--q-primary);
-  font-weight: 600;
 }
 .dest-row {
   display: flex;

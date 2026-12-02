@@ -20,8 +20,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
-import android.provider.Settings;
-import android.os.Environment;
 import android.util.Base64;
 import android.util.Log;
 import android.webkit.ConsoleMessage;
@@ -82,12 +80,6 @@ public class MainActivity extends AppCompatActivity {
     private static final int WEBVIEW_FILE_CHOOSER_REQUEST = 7004;
     private ValueCallback<Uri[]> webViewFileChooserCallback;
 
-    // Set while the "all files access" screen (or, on Android 10 and older, the
-    // legacy storage permission dialog) is in front. onResume reports the
-    // outcome back to JS so the settings screen can refresh its state.
-    private static final int STORAGE_PERMISSION_REQUEST = 7030;
-    private boolean awaitingSharedAccess = false;
-
     private File pendingCaptureFile;
     private boolean pendingCaptureIsVideo;
 
@@ -106,12 +98,12 @@ public class MainActivity extends AppCompatActivity {
         installCrashLogger();
         setContentView(R.layout.activity_main);
 
-        // Materialise the app-specific external folder
-        // (/storage/emulated/0/Android/data/<pkg>/files) before the Go side
-        // tries to create the notes folder inside it: only the framework may
-        // create the "<pkg>" directory, so a plain mkdir from Go fails on a
-        // fresh install with EACCES. The resolved path is handed to Go through
-        // a marker file because the bridge has no API for it.
+        // Materialise the app-specific external folders before Go touches
+        // them: only the framework may create the "<pkg>" directories, so a
+        // plain mkdir from Go fails on a fresh install with EACCES. The
+        // resolved paths are handed over as marker files because the bridge
+        // has no API for them. The notes live in Android/media/<pkg>; the
+        // Android/data one holds the git metadata.
         try {
             java.io.File ext = getExternalFilesDir(null);
             if (ext != null) {
@@ -119,6 +111,23 @@ public class MainActivity extends AppCompatActivity {
                 java.io.FileWriter writer = new java.io.FileWriter(marker, false);
                 try {
                     writer.write(ext.getAbsolutePath());
+                } finally {
+                    writer.close();
+                }
+            }
+            // Same for Android/media/<pkg>: it is where the notes live. It needs
+            // no permission at all, and the framework is the only one allowed to
+            // create "<pkg>", so the resolved path is handed to Go the same way.
+            java.io.File[] media = getExternalMediaDirs();
+            if (media != null && media.length > 0 && media[0] != null) {
+                if (!media[0].exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    media[0].mkdirs();
+                }
+                java.io.File marker = new java.io.File(getFilesDir(), "external-media-dir.txt");
+                java.io.FileWriter writer = new java.io.FileWriter(marker, false);
+                try {
+                    writer.write(media[0].getAbsolutePath());
                 } finally {
                     writer.close();
                 }
@@ -191,10 +200,6 @@ public class MainActivity extends AppCompatActivity {
                 .setDomain(WAILS_HOST)
                 .addPathHandler("/", new WailsPathHandler(bridge))
                 .build();
-
-        // Small host bridge for the two things JS cannot do itself: pick a
-        // folder through SAF and ask for the all-files access permission.
-        webView.addJavascriptInterface(new LstarHost(), "LstarHost");
 
         // Set up WebView client to intercept requests
         webView.setWebViewClient(new WebViewClient() {
@@ -380,12 +385,6 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 bridge.emitEvent("common:capture", "{\"error\":\"camera permission denied\"}");
             }
-            return;
-        }
-        if (requestCode == STORAGE_PERMISSION_REQUEST) {
-            awaitingSharedAccess = false;
-            notifySharedAccess(grantResults.length > 0
-                    && grantResults[0] == PackageManager.PERMISSION_GRANTED);
             return;
         }
         if (bridge != null) {
@@ -726,111 +725,7 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    // ---- Storage permission / back handling -----------------------------
-
-    /**
-     * JS-facing host object. The notes folder is fixed (Documents/lstarnote), so
-     * the only thing the web app can do about storage is ask for "all files
-     * access" and read back whether it landed.
-     */
-    public class LstarHost {
-        @JavascriptInterface
-        public void grantAllFiles() {
-            runOnUiThread(MainActivity.this::openAllFilesSettings);
-        }
-
-        @JavascriptInterface
-        public boolean hasAllFiles() {
-            return hasAllFilesPermission();
-        }
-
-        /**
-         * Whether Documents is actually writable. A SAF grant alone would be
-         * useless here: Go writes with plain file APIs, and only real
-         * READ/WRITE access (or "all files access") makes that work. Probing
-         * side-steps every API-level and ROM difference.
-         */
-        @JavascriptInterface
-        public boolean canWriteShared() {
-            return sharedAccessGranted();
-        }
-    }
-
-    /** True when shared storage is writable for plain file APIs. */
-    private boolean sharedAccessGranted() {
-        if (hasAllFilesPermission()) return true;
-        File dir = sharedDocumentsDir();
-        return dir != null && canWrite(dir);
-    }
-
-    private boolean hasAllFilesPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return Environment.isExternalStorageManager();
-        }
-        return checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                == PackageManager.PERMISSION_GRANTED;
-    }
-
-    /** The shared Documents folder, created on demand. */
-    @Nullable
-    private File sharedDocumentsDir() {
-        try {
-            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
-            if (dir == null) return null;
-            if (!dir.exists() && !dir.mkdirs()) return null;
-            return dir;
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /** Opens the "All files access" system screen for this app. */
-    /**
-     * Real write probe. API-level checks and ROM quirks disagree often enough
-     * that the only trustworthy answer is "can I create a file here".
-     */
-    private boolean canWrite(File dir) {
-        File probe = new File(dir, ".lstar-write-test");
-        try {
-            if (probe.createNewFile()) {
-                probe.delete();
-                return true;
-            }
-            // The probe may already exist from a previous run.
-            return probe.exists() && probe.delete();
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private void openAllFilesSettings() {
-        awaitingSharedAccess = true;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            // Android 10 and older have no all-files switch: the legacy storage
-            // permission is what unlocks Documents.
-            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE},
-                    STORAGE_PERMISSION_REQUEST);
-            return;
-        }
-        try {
-            Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:" + getPackageName()));
-            startActivity(intent);
-        } catch (Exception e) {
-            try {
-                startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
-            } catch (Exception ignored) {
-                awaitingSharedAccess = false;
-                Log.e(TAG, "Failed to open all-files settings", e);
-            }
-        }
-    }
-
-    /** Reports the storage-permission outcome back to the web app. */
-    private void notifySharedAccess(boolean granted) {
-        executeJavaScript("window.__lstarSharedAccess && window.__lstarSharedAccess("
-                + (granted ? "true" : "false") + ")");
-    }
+    // ---- Back handling -------------------------------------------------
 
     /**
      * Hardware/gesture back: let the web app consume it first (close a dialog,
@@ -1086,12 +981,6 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Returning from the "all files access" screen: tell the web app so a
-        // pending folder pick can continue without another tap.
-        if (awaitingSharedAccess) {
-            awaitingSharedAccess = false;
-            notifySharedAccess(sharedAccessGranted());
-        }
         if (bridge != null) {
             bridge.onResume();
         }

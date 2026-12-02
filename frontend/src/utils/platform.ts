@@ -10,10 +10,10 @@ export const isAndroid = (() => {
 export const isDesktop = !isAndroid
 
 /**
- * Short, human-readable form of a notes path. On Android the shared-storage
- * prefix is noise: "/storage/emulated/0/Documents/lstarnote" reads much better
- * as "Documents/lstarnote". Desktop paths are already meaningful, so they are
- * returned untouched.
+ * Short, human-readable form of a notes path. On Android the storage prefix is
+ * noise: "/storage/emulated/0/Android/media/com.wails.app/lstarnote" reads much
+ * better as "Android/media/com.wails.app/lstarnote". Desktop paths are already
+ * meaningful, so they are returned untouched.
  */
 export function prettyPath(path: string): string {
   if (!path) return ''

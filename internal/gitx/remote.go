@@ -2,8 +2,10 @@ package gitx
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -118,11 +120,23 @@ func (r *Repo) Pull(branch string, token, provider, login, autoResolve string) (
 		if merr != nil {
 			return nil, nil, merr
 		}
+		// Both pointers already agree, so the index should describe the same
+		// tree. An older build moved the branch without rewriting it, which
+		// left every pulled file looking like an uncommitted change (a red dot
+		// on the whole library); rebuilding it here repairs those workspaces.
+		if err := r.resetIndex(remoteRef.Hash()); err != nil {
+			return nil, nil, err
+		}
 		return updated, nil, nil
 	}
 
 	ahead, behind := r.aheadBehind(branch)
 	if behind == 0 {
+		// Nothing to fetch, but the index can still be out of step with HEAD
+		// (see above). Reset it so a pull always settles the status.
+		if err := r.resetIndex(head.Hash()); err != nil {
+			return nil, nil, err
+		}
 		return nil, nil, nil
 	}
 
@@ -135,6 +149,15 @@ func (r *Repo) Pull(branch string, token, provider, login, autoResolve string) (
 		// Fast-forward: move the branch pointer, keep the working tree edits.
 		if err := r.repo.Storer.SetReference(plumbing.NewHashReference(plumbing.NewBranchReferenceName(branch), remoteRef.Hash())); err != nil {
 			return nil, nil, errs.Wrap(errs.CodeUnknown, "快进失败", err)
+		}
+		// Moving the branch above wrote the new files but left the index on the
+		// previous head, so every one of them was reported as a new local
+		// change: the tree showed a red dot on notes that were already in the
+		// remote, and the next push tried to commit them. Rewriting the index
+		// from the new head (mixed reset: the working tree, and therefore any
+		// local edit, stays untouched) is what makes a fast-forward clean.
+		if err := r.resetIndex(remoteRef.Hash()); err != nil {
+			return nil, nil, err
 		}
 		return updated, conflicts, nil
 	}
@@ -197,7 +220,7 @@ func (r *Repo) adoptRemote(branch string, remoteRef *plumbing.Reference, force b
 		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 			continue
 		}
-		if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+		if err := writeNoteFile(abs, []byte(content)); err != nil {
 			return updated, conflicts, errs.Wrap(errs.CodeUnknown, "写入远端文件失败", err)
 		}
 		updated = append(updated, p)
@@ -349,7 +372,7 @@ func (r *Repo) materialiseIfEmpty(branch string, target plumbing.Hash) ([]string
 		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 			continue
 		}
-		if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+		if err := writeNoteFile(abs, []byte(content)); err != nil {
 			return updated, errs.Wrap(errs.CodeUnknown, "写入远端文件失败", err)
 		}
 		updated = append(updated, p)
@@ -407,7 +430,7 @@ func (r *Repo) mergeTrees(localHash, remoteHash plumbing.Hash, autoResolve strin
 			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 				continue
 			}
-			if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+			if err := writeNoteFile(abs, []byte(content)); err != nil {
 				return updated, conflicts, errs.Wrap(errs.CodeUnknown, "写入远端文件失败", err)
 			}
 			updated = append(updated, p)
@@ -423,7 +446,7 @@ func (r *Repo) mergeTrees(localHash, remoteHash plumbing.Hash, autoResolve strin
 		if autoResolve == "remote" {
 			content, err := r.blobString(remoteBlob)
 			if err == nil {
-				if err := os.WriteFile(abs, []byte(content), 0o644); err == nil {
+				if err := writeNoteFile(abs, []byte(content)); err == nil {
 					updated = append(updated, p)
 					continue
 				}
@@ -576,10 +599,10 @@ func writeConflictCopies(abs, local, remote string) error {
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return errs.Wrap(errs.CodeUnknown, "写入冲突副本失败", err)
 	}
-	if err := os.WriteFile(abs+".conflict.local.md", []byte(local), 0o644); err != nil {
+	if err := writeNoteFile(abs+".conflict.local.md", []byte(local)); err != nil {
 		return errs.Wrap(errs.CodeUnknown, "写入冲突副本失败", err)
 	}
-	if err := os.WriteFile(abs+".conflict.remote.md", []byte(remote), 0o644); err != nil {
+	if err := writeNoteFile(abs+".conflict.remote.md", []byte(remote)); err != nil {
 		return errs.Wrap(errs.CodeUnknown, "写入冲突副本失败", err)
 	}
 	return nil
@@ -724,7 +747,7 @@ func (r *Repo) ResolveConflict(rel, strategy, branch string) error {
 	if len(raw) == 0 {
 		_ = os.Remove(target)
 	} else {
-		if err := os.WriteFile(target, raw, 0o644); err != nil {
+		if err := writeNoteFile(target, raw); err != nil {
 			return errs.Wrap(errs.CodeUnknown, "写入冲突结果失败", err)
 		}
 	}
@@ -836,6 +859,13 @@ func (r *Repo) Push(branch, token, provider, login string) error {
 	})
 	if err != nil && err != git.NoErrAlreadyUpToDate {
 		return mapGitError(err, "推送失败")
+	}
+	// Record the push in the remote tracking ref. Without it the status keeps
+	// counting our own commits as "ahead" until the next fetch, which reads as
+	// "the push did not work" even though the remote already has them.
+	if head := r.HeadHash(); !head.IsZero() {
+		_ = r.repo.Storer.SetReference(
+			plumbing.NewHashReference(plumbing.NewRemoteReferenceName("origin", branch), head))
 	}
 	return nil
 }
@@ -950,6 +980,13 @@ func mapGitError(err error, prefix string) error {
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
+	case isLocalPermission(err, msg):
+		// A permission error raised by the filesystem is not a repository
+		// permission problem, and saying "无权访问该仓库" here sends the reader
+		// to GitHub's settings instead of the phone's. The dedicated code lets
+		// the UI offer the one repair that works: empty the folder, pull again.
+		return errs.Wrap(errs.CodeFolderBlocked,
+			"笔记目录里有无法写入的文件（多由旧版本或其他应用创建），可以清空该目录后重新从云端拉取", err)
 	case strings.Contains(msg, "authentication") || strings.Contains(msg, "401") || strings.Contains(msg, "authorization"):
 		return errs.Wrap(errs.CodeTokenInvalid, "认证失败，请重新登录后再试", err)
 	case strings.Contains(msg, "403") || strings.Contains(msg, "permission"):
@@ -962,6 +999,22 @@ func mapGitError(err error, prefix string) error {
 		return errs.Wrap(errs.CodeConflict, "远端有新的提交，请先拉取", err)
 	}
 	return errs.Wrap(errs.CodeUnknown, prefix, err)
+}
+
+// isLocalPermission reports whether err came from the notes folder rather than
+// from the server. The two are told apart by the wording of the OS error, which
+// go-git passes through unchanged ("permission denied", "operation not
+// permitted"), while an HTTP answer carries a status code.
+func isLocalPermission(err error, msg string) bool {
+	if errors.Is(err, fs.ErrPermission) || os.IsPermission(err) {
+		return true
+	}
+	if strings.Contains(msg, "401") || strings.Contains(msg, "403") {
+		return false
+	}
+	return strings.Contains(msg, "permission denied") ||
+		strings.Contains(msg, "operation not permitted") ||
+		strings.Contains(msg, "access is denied")
 }
 
 // AbortConflicts removes every conflict copy and record, used when a push is

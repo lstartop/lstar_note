@@ -119,6 +119,17 @@ func TestPushThenPullFastForward(t *testing.T) {
 	if behind := repo.Behind("main"); behind != 0 {
 		t.Fatalf("behind = %d after pull", behind)
 	}
+	// A pull that brought the branch forward must leave the index in step with
+	// the new head: otherwise every file it just wrote is reported as a local
+	// modification, the tree shows a red dot on all of them and the next push
+	// tries to commit changes that are already in the remote.
+	changes, err := repo.Changes(workspace.OpenIndex(local))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 0 {
+		t.Fatalf("pulled files must be clean, got %+v", changes)
+	}
 }
 
 func TestPullConflictAndResolve(t *testing.T) {
@@ -658,5 +669,147 @@ func TestCloneKeepsFullHistory(t *testing.T) {
 	}
 	if parent.Hash.String() != first {
 		t.Fatalf("parent = %s, want %s", parent.Hash, first)
+	}
+}
+
+// A fast-forward that carries a local uncommitted edit must not discard it:
+// the index is rebuilt from the new head, but the working tree is left alone.
+func TestFastForwardKeepsUncommittedLocalEdit(t *testing.T) {
+	remote := seedRemote(t)
+
+	local := t.TempDir()
+	repo, err := Open(local, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.SetLogin("tester")
+	if err := repo.SetRemote(remote); err != nil {
+		t.Fatal(err)
+	}
+	index := workspace.OpenIndex(local)
+	note := writeNote(t, local, "共享-2612020900.md", "共享")
+	index.Set(note, "共享", time.Now().UnixMilli())
+	commitAll(t, repo, index)
+	if err := repo.Push("main", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Remote adds a note, local edits the existing one without committing.
+	otherDir := t.TempDir()
+	other, err := git.PlainClone(otherDir, false, &git.CloneOptions{URL: remote, ReferenceName: plumbing.NewBranchReferenceName("main")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := "远端新增-2612020900.md"
+	if err := os.WriteFile(filepath.Join(otherDir, added), []byte("# 远端新增\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ow, _ := other.Worktree()
+	if _, err := ow.Add(added); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ow.Commit("远端新增", &git.CommitOptions{Author: signature(t)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Push(&git.PushOptions{RemoteName: "origin"}); err != nil {
+		t.Fatal(err)
+	}
+	writeNote(t, local, note, "本地还没提交的改动")
+
+	updated, conflicts, err := repo.Pull("main", "", "", "", "local")
+	if err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	if len(conflicts) != 0 || len(updated) != 1 {
+		t.Fatalf("updated = %v, conflicts = %v", updated, conflicts)
+	}
+	if got := readFile(t, filepath.Join(local, note)); !strings.Contains(got, "本地还没提交的改动") {
+		t.Fatalf("local edit was lost: %q", got)
+	}
+	changes, err := repo.Changes(workspace.OpenIndex(local))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 1 || changes[0].Path != note || changes[0].Action != ActionModify {
+		t.Fatalf("only the local edit should remain, got %+v", changes)
+	}
+}
+
+// Workspaces that pulled with the old build keep a branch that was moved
+// without rewriting the index: every pulled file looks like a new local change
+// even though the disk matches the head. Reopening must clean that up.
+func TestOpenRepairsIndexLeftBehindByOldFastForward(t *testing.T) {
+	remote := seedRemote(t)
+
+	local := t.TempDir()
+	repo, err := Open(local, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.SetLogin("tester")
+	if err := repo.SetRemote(remote); err != nil {
+		t.Fatal(err)
+	}
+	index := workspace.OpenIndex(local)
+	writeNote(t, local, "第一篇-2612020900.md", "第一篇")
+	commitAll(t, repo, index)
+	if err := repo.Push("main", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	otherDir := t.TempDir()
+	other, err := git.PlainClone(otherDir, false, &git.CloneOptions{URL: remote, ReferenceName: plumbing.NewBranchReferenceName("main")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := "远端新增-2612020900.md"
+	content := "# 远端新增\n"
+	if err := os.WriteFile(filepath.Join(otherDir, added), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ow, _ := other.Worktree()
+	if _, err := ow.Add(added); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ow.Commit("远端新增", &git.CommitOptions{Author: signature(t)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Push(&git.PushOptions{RemoteName: "origin"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := repo.Fetch("", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	hash, ok := repo.RemoteBranch("main")
+	if !ok {
+		t.Fatal("remote branch missing")
+	}
+	// Exactly what the old fast-forward left behind: the file is on disk, the
+	// branch points at the remote head, the index still holds the old tree.
+	if err := os.WriteFile(filepath.Join(local, added), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.repo.Storer.SetReference(plumbing.NewHashReference(plumbing.NewBranchReferenceName("main"), hash)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := repo.Changes(workspace.OpenIndex(local))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before) == 0 {
+		t.Fatal("the stale index should report a phantom change before the repair")
+	}
+
+	reopened, err := Open(local, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := reopened.Changes(workspace.OpenIndex(local))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 0 {
+		t.Fatalf("reopening should clear the phantom changes, got %+v", after)
 	}
 }

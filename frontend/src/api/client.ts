@@ -25,6 +25,7 @@ import type {
   ConflictDetail,
   CreateRepoResult,
   DocPayload,
+  FolderInspection,
   GitStatus,
   PathOnly,
   PathTitle,
@@ -74,6 +75,19 @@ export const api = {
     remove: (id: string) => unwrap<boolean>(WorkspaceService.Remove(id)),
     /** Android/desktop: empty the workspace folder and drop its git history. */
     reset: (id: string) => unwrap<Workspace>(WorkspaceService.Reset(id)),
+    /**
+     * Empties a workspace folder that cannot be written into and rebuilds the
+     * repository, keeping the remote binding. The old tree is renamed aside,
+     * not deleted.
+     */
+    repairFolder: (id: string) => unwrap<Workspace>(WorkspaceService.RepairFolder(id)),
+    /**
+     * Android launch check: whether the notes folder ("" = the fixed default)
+     * can be written into, and how much is already there.
+     */
+    inspectFolder: (path: string) => unwrap<FolderInspection>(WorkspaceService.InspectFolder(path)),
+    /** Renames the folder aside and creates an empty one in its place. */
+    resetFolder: (path: string) => unwrap<Workspace | { path: string }>(WorkspaceService.ResetFolder(path)),
     setCurrent: (id: string) => unwrap<Workspace>(WorkspaceService.SetCurrent(id)),
     pickFolder: () => unwrap<string>(WorkspaceService.PickFolder()),
     defaultRoot: () => unwrap<string>(WorkspaceService.DefaultRoot())

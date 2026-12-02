@@ -3,8 +3,11 @@ import { defineStore } from 'pinia'
 import { api } from '@/api/client'
 import type { ConflictDetail, GitStatus } from '@/api/types'
 import { toast, toastError } from './ui'
+import { useTreeStore } from './tree'
+import { offerFolderRepair } from '@/utils/folderRepair'
 
 export const useGitStore = defineStore('git', () => {
+  const tree = useTreeStore()
   const status = ref<GitStatus | null>(null)
   const busy = ref(false)
   const phase = ref('')
@@ -41,6 +44,17 @@ export const useGitStore = defineStore('git', () => {
     }
   }
 
+  /**
+   * Refreshes everything a sync can change: the status (badges, ahead/behind)
+   * and the file tree (the red dots are per-file git states). Every pull, push
+   * and reset goes through here, so no caller can leave the sidebar showing the
+   * state from before the sync and make the reader tap refresh by hand.
+   */
+  async function settle(wsId: string) {
+    if (!wsId) return
+    await Promise.all([refreshQuiet(wsId), tree.refresh(wsId)])
+  }
+
   async function fetch(wsId: string, silent = false) {
     if (!wsId) return
     try {
@@ -51,14 +65,25 @@ export const useGitStore = defineStore('git', () => {
     }
   }
 
-  async function pull(wsId: string, preCommit = false, autoResolve: 'local' | 'remote' = 'local') {
+  async function pull(
+    wsId: string,
+    preCommit = false,
+    autoResolve: 'local' | 'remote' = 'local',
+    allowRepair = true
+  ) {
     busy.value = true
     phase.value = 'merging'
     try {
       const res = await api.git.pull(wsId, preCommit, autoResolve)
-      await refreshQuiet(wsId)
+      await settle(wsId)
       if (res.conflicts.length) {
         toast('warning', `发现 ${res.conflicts.length} 个冲突，请处理后再推送`)
+      } else if (res.pushError) {
+        // The files did come down, so the pull itself worked; the local commit
+        // is what stayed behind. Saying so beats a green "已更新" that hides it.
+        toast('warning', `已拉取，但本地改动没有提交到云端：${res.pushError}`)
+      } else if (res.pushed) {
+        toast('positive', res.updated.length ? `已提交并推送，同时更新 ${res.updated.length} 个文件` : '已提交并推送')
       } else if (res.updated.length) {
         toast('positive', `已更新 ${res.updated.length} 个文件`)
       } else {
@@ -66,6 +91,12 @@ export const useGitStore = defineStore('git', () => {
       }
       return res
     } catch (err) {
+      // A folder holding notes this build cannot overwrite is repaired by
+      // emptying it (the old tree is kept aside) and pulling the copies down
+      // again; retrying without that only repeats the same error.
+      if (allowRepair && (await offerFolderRepair(err, wsId))) {
+        return pull(wsId, preCommit, autoResolve, false)
+      }
       toastError(err)
       return null
     } finally {
@@ -81,7 +112,7 @@ export const useGitStore = defineStore('git', () => {
     phase.value = 'merging'
     try {
       const res = await api.git.resetToRemote(wsId)
-      await refreshQuiet(wsId)
+      await settle(wsId)
       toast('positive', '已覆盖为云端版本')
       return res
     } catch (err) {
@@ -94,15 +125,18 @@ export const useGitStore = defineStore('git', () => {
     }
   }
 
-  async function push(wsId: string) {
+  async function push(wsId: string, allowRepair = true) {
     busy.value = true
     phase.value = 'pushing'
     try {
       const res = await api.git.push(wsId)
-      await refreshQuiet(wsId)
+      await settle(wsId)
       toast('positive', res.files.length ? `推送成功：${res.message.split('\n')[0]}` : '推送成功')
       return res
     } catch (err) {
+      if (allowRepair && (await offerFolderRepair(err, wsId))) {
+        return push(wsId, false)
+      }
       toastError(err)
       return null
     } finally {
@@ -124,7 +158,7 @@ export const useGitStore = defineStore('git', () => {
   async function resolveConflict(wsId: string, path: string, strategy: 'local' | 'remote') {
     try {
       await api.git.resolveConflict(wsId, path, strategy)
-      await refreshQuiet(wsId)
+      await settle(wsId)
       toast('positive', strategy === 'local' ? '已保留本地版本' : '已采用远端版本')
       return true
     } catch (err) {
@@ -145,7 +179,7 @@ export const useGitStore = defineStore('git', () => {
   async function branchSet(wsId: string, branch: string) {
     try {
       await api.git.branchSet(wsId, branch)
-      await refreshQuiet(wsId)
+      await settle(wsId)
       toast('positive', `已切换到 ${branch}`)
       return true
     } catch (err) {

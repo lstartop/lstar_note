@@ -5,6 +5,7 @@ import { api, ApiError } from '@/api/client'
 import type { GitBinding, Repo } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { toast, toastError, useUiStore } from '@/stores/ui'
+import { offerFolderRepair } from '@/utils/folderRepair'
 
 const props = defineProps<{
   open: boolean
@@ -137,7 +138,7 @@ async function runBind(mode: '' | 'remote' | 'commit'): Promise<'done' | 'choice
   return 'done'
 }
 
-async function bind() {
+async function bind(allowRepair = true) {
   if (!url.value.trim()) {
     error.value = '请填写仓库地址'
     return
@@ -156,6 +157,11 @@ async function bind() {
     emit('update:open', false)
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '绑定失败'
+    // The folder can hold notes this build is not allowed to overwrite, which
+    // no retry fixes; offer the one repair that works before giving up.
+    if (allowRepair && (await offerFolderRepair(err, props.wsId))) {
+      return bind(false)
+    }
     toastError(err)
   } finally {
     busy.value = false
@@ -163,7 +169,7 @@ async function bind() {
 }
 
 /** First sync after binding: take the cloud copy, or commit local notes first. */
-async function applyChoice(mode: 'remote' | 'commit') {
+async function applyChoice(mode: 'remote' | 'commit', allowRepair = true) {
   busy.value = true
   error.value = ''
   try {
@@ -172,6 +178,9 @@ async function applyChoice(mode: 'remote' | 'commit') {
     emit('bound')
     emit('update:open', false)
   } catch (err) {
+    if (allowRepair && (await offerFolderRepair(err, props.wsId))) {
+      return applyChoice(mode, false)
+    }
     error.value = err instanceof ApiError ? err.message : '同步失败'
     toastError(err)
   } finally {
@@ -400,7 +409,7 @@ async function unbind() {
             no-caps
             :loading="busy"
             :label="binding ? '重新绑定' : '绑定并拉取'"
-            @click="bind"
+            @click="bind()"
           />
           <q-btn
             v-else

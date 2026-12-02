@@ -21,7 +21,9 @@ import {
   X
 } from 'lucide-vue-next'
 import type { GitBinding, TreeNode } from '@/api/types'
-import { api, ApiError } from '@/api/client'
+import { api } from '@/api/client'
+import { isAndroid } from '@/utils/platform'
+import { offerFolderReset } from '@/utils/folderRepair'
 import LayoutShell from '@/components/LayoutShell.vue'
 import FileTree from '@/components/FileTree.vue'
 import EditorPane from '@/components/EditorPane.vue'
@@ -86,7 +88,6 @@ const conflictRemote = ref('')
 const conflictBusy = ref(false)
 
 const binding = computed<GitBinding | null>(() => git.status?.binding || workspace.current?.git || null)
-const docs = computed(() => tree.allFiles)
 const workspaceTitle = computed(() => workspace.current?.name || '工作区')
 const workspacePath = computed(() => workspace.current?.localPath || '')
 
@@ -147,12 +148,40 @@ async function boot(id: string) {
     await workspace.activate(id)
   }
   doc.bind(id)
+  // Phones check the folder before anything reads it: a folder left behind by
+  // an install the system gave another owner answers "permission denied" on
+  // every write, and the one repair that works is offered right here instead of
+  // surfacing as a sync error later.
+  await ensureNotesFolder()
   await Promise.all([tree.refresh(id), git.refresh(id)])
   void git.fetch(id, true)
   if (tree.allFiles.length > 0) {
     const first = tree.allFiles[0]
     if (!doc.current) void doc.open(id, first.path)
   }
+}
+
+/**
+ * Android launch check: when the fixed notes folder can no longer be written
+ * into, offer to start it over (the old tree is renamed aside) and pull the
+ * library back from the remote, so the reader never reaches the editor with a
+ * folder that fails on the first save.
+ */
+async function ensureNotesFolder() {
+  const wsId = workspace.currentId
+  const path = workspace.current?.localPath
+  if (!isAndroid || !wsId || !path) return
+  let report: Awaited<ReturnType<typeof api.workspace.inspectFolder>>
+  try {
+    report = await api.workspace.inspectFolder(path)
+  } catch {
+    return
+  }
+  if (!report.needsReset) return
+  const hasRemote = Boolean(workspace.current?.git)
+  if (!(await offerFolderReset(report, hasRemote))) return
+  if (hasRemote) await git.pull(wsId, false, 'remote')
+  await workspace.refresh()
 }
 
 function onCommand(event: Event) {
@@ -324,15 +353,16 @@ async function doRestore() {
 }
 
 /**
- * Emptying the workspace drops every note *and* .git, so the folder starts over
- * from zero. Nothing is copied anywhere; the remote binding goes away with the
- * history it pointed at, which is why the dialog says so explicitly.
+ * Emptying the workspace moves the whole tree aside and drops .git, so the
+ * folder starts over from zero. The old content stays next to it under its
+ * "-old-<time>" name; the remote binding goes away with the history it pointed
+ * at, which is why the dialog says so explicitly.
  */
 function askResetWorkspace() {
   if (!workspace.current) return
   confirmMode.value = 'reset'
   confirmTitle.value = '清空工作区'
-  confirmMessage.value = `将删除「${workspace.current.name}」里的全部笔记和 Git 历史（包括 .git），目录会重置为空仓库，远端绑定同时解除。此操作不可恢复。`
+  confirmMessage.value = `将清空「${workspace.current.name}」：原有内容整体改名保留为「目录-old-时间」，原目录重置为空仓库，Git 历史与远端绑定同时解除。`
   confirmOpen.value = true
 }
 
@@ -487,8 +517,8 @@ async function performPush() {
 async function afterSync(updated: string[]) {
   const wsId = workspace.currentId
   if (!wsId) return
-  await tree.refresh(wsId)
-  await git.refreshQuiet(wsId)
+  // The git store already refreshed the status and the tree for every sync;
+  // only the open note needs to follow the fresh copy on disk.
   if (doc.current && updated.includes(doc.current.path) && !doc.dirty) {
     await doc.open(wsId, doc.current.path, true)
     toast('info', '当前文章已更新为远端版本')

@@ -251,7 +251,14 @@ func ParseRemoteURL(raw string) (host, owner, repo, normalized string, err error
 		return "", "", "", "", errs.New(errs.CodePathInvalid, "仓库地址缺少 owner/repo")
 	}
 	owner = parts[0]
-	repo = strings.TrimSuffix(parts[1], ".git")
+	// A pasted address often already carries the suffix the placeholder shows,
+	// so strip every ".git" rather than one: "repo.git.git" must not end up as
+	// the path we ask the server for (which answers 404 and reads like a
+	// missing repository).
+	repo = parts[1]
+	for strings.HasSuffix(strings.ToLower(repo), ".git") {
+		repo = repo[:len(repo)-len(".git")]
+	}
 	if owner == "" || repo == "" {
 		return "", "", "", "", errs.New(errs.CodePathInvalid, "仓库地址缺少 owner/repo")
 	}

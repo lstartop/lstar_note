@@ -5,7 +5,6 @@ import { api } from '@/api/client'
 import type { Workspace } from '@/api/types'
 import { toast, toastError, useUiStore } from './ui'
 import { isAndroid } from '@/utils/platform'
-import { canUseSharedStorage } from '@/utils/androidHost'
 
 export const useWorkspaceStore = defineStore('workspace', () => {
   const ui = useUiStore()
@@ -33,30 +32,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       if (currentId.value) {
         LocalStorage.set('mdgn.workspace', currentId.value)
       }
-      warnIfUnwritable()
     } catch (err) {
       toastError(err)
     } finally {
       loading.value = false
       booted.value = true
     }
-  }
-
-  /**
-   * Android: the storage permission can be revoked (or lost after a system
-   * upgrade), which leaves the notes folder unwritable. Say so once per session
-   * up front instead of failing later on a random save.
-   */
-  let warnedUnwritable = false
-  function warnIfUnwritable() {
-    if (!isAndroid || warnedUnwritable) return
-    const path = current.value?.localPath
-    // Every Android workspace lives in Documents/lstarnote now, so the check is
-    // purely about the permission, not about which folder was picked.
-    if (!path || !path.includes('/Documents/')) return
-    if (canUseSharedStorage()) return
-    warnedUnwritable = true
-    toast('warning', '存储权限已被关闭，笔记可能无法保存；请到「设置 → 笔记位置」重新开启')
   }
 
   async function activate(id: string) {
@@ -78,8 +59,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       if (!target) {
         if (isAndroid) {
           // Phones use one fixed notes folder instead of a picker: a SAF grant
-          // cannot be used by plain file APIs or by git. The backend reports a
-          // clear permission error when Documents is not writable yet.
+          // cannot be used by plain file APIs or by git. The folder belongs to
+          // the app, so it is created without asking for any permission.
           target = await api.workspace.defaultRoot()
         } else {
           target = await api.workspace.pickFolder()

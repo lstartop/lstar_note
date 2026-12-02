@@ -3,7 +3,6 @@ import { onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Events } from '@wailsio/runtime'
 import CommandPalette from '@/components/CommandPalette.vue'
-import NotesFolderPrompt from '@/components/NotesFolderPrompt.vue'
 import SearchDialog from '@/components/SearchDialog.vue'
 import ToastStack from '@/components/ToastStack.vue'
 import { applyMermaidTheme } from '@/markdown'
@@ -15,7 +14,6 @@ import { toast, useUiStore } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { api } from '@/api/client'
 import { isAndroid } from '@/utils/platform'
-import { initAndroidHost } from '@/utils/androidHost'
 
 const router = useRouter()
 const route = useRoute()
@@ -177,7 +175,6 @@ function onAppBack(event: Event) {
 }
 
 onMounted(async () => {
-  initAndroidHost()
   window.addEventListener('app:back', onAppBack)
   void applySafeArea()
   window.addEventListener('resize', onViewportChange)
@@ -247,7 +244,6 @@ watch(
       <component :is="Component" :key="route.fullPath" />
     </router-view>
     <CommandPalette />
-    <NotesFolderPrompt />
     <SearchDialog />
     <ToastStack />
   </div>

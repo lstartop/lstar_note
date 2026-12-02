@@ -34,6 +34,21 @@ export interface Workspace {
 
 export type GitState = 'clean' | 'modified' | 'untracked' | 'conflict' | 'deleted'
 
+/**
+ * Launch check of a notes folder. `needsReset` means writing cannot work until
+ * the folder is cleared; `notes` says how much is already in it.
+ */
+export interface FolderInspection {
+  path: string
+  exists: boolean
+  notes: number
+  entries: number
+  blocked: number
+  blockedNames: string[]
+  needsReset: boolean
+  reason: string
+}
+
 export interface TreeNode {
   name: string
   path: string
@@ -72,6 +87,10 @@ export interface GitStatus {
 export interface PullResult {
   updated: string[]
   conflicts: string[]
+  /** 本次拉取产生的本地提交是否已经推送到远端 */
+  pushed: boolean
+  /** 没有推送成功时的原因 */
+  pushError: string
 }
 
 export interface PushResult {

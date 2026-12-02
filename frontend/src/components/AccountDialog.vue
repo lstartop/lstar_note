@@ -7,7 +7,6 @@ import { api } from '@/api/client'
 import { Eye, EyeOff, LogOut, ShieldAlert, X } from 'lucide-vue-next'
 import BrandMark from '@/components/BrandMark.vue'
 import { useAuthStore } from '@/stores/auth'
-import { toastError } from '@/stores/ui'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{

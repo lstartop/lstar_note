@@ -223,6 +223,9 @@ function onRefresh() {
     >
       <RefreshCw :size="15" />
     </button>
+    <button class="icon-btn" aria-label="新建文章" title="新建文章" @click="emit('new-doc', '')">
+      <FilePlus2 :size="16" />
+    </button>
     <button class="icon-btn" aria-label="新建目录" title="新建目录" @click="emit('new-dir', '')">
       <FolderPlus :size="16" />
     </button>

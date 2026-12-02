@@ -77,7 +77,7 @@ func openRepository(root string) (*git.Repository, error) {
 		}
 		return nil, git.ErrRepositoryNotExists
 	}
-	return git.Open(splitStorage(dir), osfs.New(root))
+	return git.Open(splitStorage(dir), worktree(root))
 }
 
 // initRepository creates an empty repository whose metadata lives in the
@@ -112,7 +112,7 @@ func initRepository(root, branch string) (*git.Repository, error) {
 	if err := st.SetConfig(cfg); err != nil {
 		return nil, err
 	}
-	return git.Open(st, osfs.New(root))
+	return git.Open(st, worktree(root))
 }
 
 // splitStorage builds the storer for an external metadata folder.
@@ -144,7 +144,7 @@ func adoptInPlaceGitDir(root, dir string) {
 		removeTree(dir)
 		return
 	}
-	if _, err := git.Open(splitStorage(dir), osfs.New(root)); err != nil {
+	if _, err := git.Open(splitStorage(dir), worktree(root)); err != nil {
 		removeTree(dir)
 	}
 }
