@@ -6,6 +6,12 @@
 
 仓库地址：[Gitee](https://gitee.com/lstartop/lstar_note) · [GitHub](https://github.com/lstartop/lstar_note)（应用内「设置 → 关于」也可点击跳转）
 
+> **已经打包好的 exe 和 apk 在 bin 目录~**
+>
+> **已经打包好的 exe 和 apk 在 bin 目录~**
+>
+> **已经打包好的 exe 和 apk 在 bin 目录~**
+
 ## 功能
 
 - **本地工作区**：打开任意本地文件夹作为工作区，静默初始化 Git 仓库；无需登录即可完整写作。未选择工作区时使用默认目录（桌面 `~/MD-Git-Notes`，Android 固定为 `Android/media/com.wails.app/lstarnote`）。
