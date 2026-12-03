@@ -336,12 +336,28 @@ func (s *WorkspaceService) PickFolder() *Result {
 	home, _ := os.UserHomeDir()
 	dir, err := s.core.dialog("选择本地文件夹", home)
 	if err != nil {
+		// Closing the native dialog arrives as an error, but it is a choice:
+		// an empty answer lets the caller treat it as "nothing picked" instead
+		// of showing "操作失败".
+		if cancelled(err) {
+			return OK("")
+		}
 		return Fail(err)
 	}
 	if strings.TrimSpace(dir) == "" {
 		return OK("")
 	}
 	return OK(dir)
+}
+
+// cancelled reports whether a native dialog error means the reader closed the
+// window. Wails surfaces its own cancellation as "cancelled by user" (and the
+// platform dialogs spell it either way), which is not a failure to report.
+func cancelled(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "cancel")
 }
 
 // DefaultRoot returns the default notes root directory, creating it on
