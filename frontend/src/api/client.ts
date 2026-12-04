@@ -20,11 +20,13 @@ import {
 import type {
   AccountView,
   AppInfo,
+  AssetCleanup,
   AuthResult,
   BindOutcome,
   ConflictDetail,
   CreateRepoResult,
   DocPayload,
+  ExportFile,
   FolderInspection,
   GitStatus,
   PathOnly,
@@ -90,7 +92,12 @@ export const api = {
     resetFolder: (path: string) => unwrap<Workspace | { path: string }>(WorkspaceService.ResetFolder(path)),
     setCurrent: (id: string) => unwrap<Workspace>(WorkspaceService.SetCurrent(id)),
     pickFolder: () => unwrap<string>(WorkspaceService.PickFolder()),
-    defaultRoot: () => unwrap<string>(WorkspaceService.DefaultRoot())
+    defaultRoot: () => unwrap<string>(WorkspaceService.DefaultRoot()),
+    /**
+     * Packs the library into a zip staged in the app sandbox. Android hands the
+     * path to the system save dialog; desktop reports where it landed.
+     */
+    export: (id: string) => unwrap<ExportFile>(WorkspaceService.Export(id))
   },
   system: {
     safeArea: () => unwrap<{ top: number; bottom: number; left: number; right: number }>(SystemService.SafeArea()),
@@ -122,7 +129,9 @@ export const api = {
   },
   asset: {
     save: (wsId: string, docPath: string, fileName: string, base64: string) =>
-      unwrap<PathOnly>(AssetService.Save(wsId, docPath, fileName, base64))
+      unwrap<PathOnly>(AssetService.Save(wsId, docPath, fileName, base64)),
+    /** Removes pictures under assets/ that no note mentions. */
+    cleanUnused: (wsId: string) => unwrap<AssetCleanup>(AssetService.CleanUnused(wsId))
   },
   auth: {
     saveToken: (provider: string, token: string) =>

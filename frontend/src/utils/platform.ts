@@ -12,14 +12,12 @@ export const isDesktop = !isAndroid
 /**
  * Short, human-readable form of a notes path. On Android the storage prefix is
  * noise: "/storage/emulated/0/Android/media/com.wails.app/lstarnote" reads much
- * better as "Android/media/com.wails.app/lstarnote". Desktop paths are already
- * meaningful, so they are returned untouched.
+ * better as "Android/media/com.wails.app/lstarnote". Every shared-storage alias
+ * ("/sdcard", "/storage/self/primary") is folded the same way. Desktop paths are
+ * already meaningful, so they are returned untouched.
  */
 export function prettyPath(path: string): string {
   if (!path) return ''
-  if (isAndroid) {
-    const shared = '/storage/emulated/0/'
-    return path.startsWith(shared) ? path.slice(shared.length) : path
-  }
-  return path
+  if (!isAndroid) return path
+  return path.replace(/^\/(?:storage\/(?:emulated\/\d+|self\/primary)|sdcard)\//, '')
 }

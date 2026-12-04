@@ -201,6 +201,14 @@ onMounted(async () => {
       const data = (event as unknown as { data: { path: string } }).data
       if (data?.path) void doc.reloadIfCurrent(data.path)
     }),
+    Events.On('note:exported', (event) => {
+      const data = (event as unknown as { data: { ok: boolean; message?: string } }).data
+      if (!data) return
+      // Cancelling the system save dialog stays silent; only a real result is
+      // worth a message.
+      if (data.ok) toast('positive', '笔记库已导出')
+      else if (data.message) toast('negative', data.message)
+    }),
     Events.On('app:before-quit', async () => {
       try {
         await doc.flush()

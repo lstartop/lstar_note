@@ -154,6 +154,22 @@ func ensureRepoUsable(root string) error {
 // that the note store and go-git cannot use, so the location is fixed.
 func platformDirSupported() bool { return false }
 
+// exportStagingDir is where an export archive is written before the system save
+// dialog copies it out. It lives in the app's private files directory: only this
+// process needs to read it, and it is cleaned up with the app.
+func exportStagingDir() string {
+	base := application.Android.StoragePath()
+	if base == "" {
+		base = externalFilesDir()
+	}
+	return filepath.Join(base, "export")
+}
+
+// nativeSaveSupported reports whether the platform has a native "save as"
+// dialog that yields a filesystem path. Android's SAF dialog answers with a
+// content:// uri, which is handled by the Java bridge instead.
+func nativeSaveSupported() bool { return false }
+
 // isAppPrivatePath reports whether p lives somewhere the system file manager
 // refuses to browse. Since Android 11 both Android/data and Android/obb are
 // off-limits to DocumentsUI, so handing those URIs over opens nothing;

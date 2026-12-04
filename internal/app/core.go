@@ -61,10 +61,16 @@ type Core struct {
 	emit  Emitter
 	// dialog is set by main once the application exists.
 	dialog FolderPicker
+	// saveFile is the native "save as" dialog, also injected from main.
+	saveFile SaveFilePicker
 }
 
 // FolderPicker opens the native directory chooser.
 type FolderPicker func(title, startDir string) (string, error)
+
+// SaveFilePicker opens the native "save as" dialog and returns the chosen path
+// ("" when the reader closed it).
+type SaveFilePicker func(title, defaultName, startDir string) (string, error)
 
 // NewCore builds the shared core and opens the most recent workspace.
 func NewCore(st *store.Store, emit Emitter) *Core {
@@ -82,6 +88,13 @@ func NewCore(st *store.Store, emit Emitter) *Core {
 func (c *Core) SetFolderPicker(p FolderPicker) {
 	c.mu.Lock()
 	c.dialog = p
+	c.mu.Unlock()
+}
+
+// SetSaveFilePicker injects the native "save as" implementation.
+func (c *Core) SetSaveFilePicker(p SaveFilePicker) {
+	c.mu.Lock()
+	c.saveFile = p
 	c.mu.Unlock()
 }
 

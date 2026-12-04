@@ -94,6 +94,18 @@ public class WailsJSBridge {
     }
 
     /**
+     * Save a file staged in the app sandbox through the system document picker.
+     * Called from JavaScript: wails.exportFile(path, suggestedName)
+     *
+     * The picker returns a uri with write access, so no storage permission is
+     * needed and the reader chooses the destination themselves.
+     */
+    @JavascriptInterface
+    public void exportFile(String sourcePath, String suggestedName) {
+        bridge.launchExport(sourcePath, suggestedName);
+    }
+
+    /**
      * Get the platform name
      * Called from JavaScript: wails.platform()
      *

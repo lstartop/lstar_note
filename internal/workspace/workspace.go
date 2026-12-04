@@ -65,6 +65,10 @@ var imageExt = map[string]bool{
 	".webp": true, ".svg": true, ".bmp": true, ".avif": true,
 }
 
+// IsImage reports whether an extension (with the dot) is a picture the app can
+// store. The extension is matched case-insensitively.
+func IsImage(ext string) bool { return imageExt[strings.ToLower(ext)] }
+
 // MdgnDir is the metadata directory inside a workspace.
 const MdgnDir = ".mdgn"
 
@@ -201,24 +205,36 @@ func toSlash(p string) string {
 	return strings.ReplaceAll(strings.TrimPrefix(p, "./"), "\\", "/")
 }
 
-// ensureGitignore makes sure .mdgn/ never gets committed (spec 10.3).
+// ignoredEntries are app-owned files that live in the notes folder but must
+// never be committed: .mdgn/ is the local index, .nomedia stops the phone's
+// media scanner from putting referenced images into the gallery.
+var ignoredEntries = []string{".mdgn/", ".nomedia"}
+
+// ensureGitignore makes sure those entries are ignored (spec 10.3).
 func ensureGitignore(root string) error {
 	p := filepath.Join(root, ".gitignore")
-	raw, err := os.ReadFile(p)
 	content := ""
-	if err == nil {
+	if raw, err := os.ReadFile(p); err == nil {
 		content = string(raw)
 	}
+	present := make(map[string]bool)
 	for _, line := range strings.Split(content, "\n") {
-		if strings.TrimSpace(line) == ".mdgn/" || strings.TrimSpace(line) == ".mdgn" {
-			return nil
+		present[strings.TrimSuffix(strings.TrimSpace(line), "/")] = true
+	}
+	added := ""
+	for _, entry := range ignoredEntries {
+		if present[strings.TrimSuffix(entry, "/")] {
+			continue
 		}
+		added += entry + "\n"
+	}
+	if added == "" {
+		return nil
 	}
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
-	content += ".mdgn/\n"
-	return os.WriteFile(p, []byte(content), 0o644)
+	return os.WriteFile(p, []byte(content+added), 0o644)
 }
 
 // EnsureGitignore is the exported variant used when initialising a workspace.

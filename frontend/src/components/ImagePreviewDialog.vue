@@ -70,15 +70,6 @@ async function copy(text: string, message: string) {
           <div class="image-path muted truncate">{{ node?.path }}</div>
         </div>
         <span v-if="sizeText" class="image-size muted">{{ sizeText }}</span>
-        <button
-          class="icon-btn"
-          :aria-label="zoomed ? '适应窗口' : '原始大小'"
-          :title="zoomed ? '适应窗口' : '原始大小'"
-          @click="zoomed = !zoomed"
-        >
-          <Minimize2 v-if="zoomed" :size="15" />
-          <Maximize2 v-else :size="15" />
-        </button>
       </q-card-section>
 
       <div class="image-stage" :class="{ 'image-stage--zoomed': zoomed }">
@@ -87,6 +78,19 @@ async function copy(text: string, message: string) {
       </div>
 
       <q-card-actions class="dialog-actions">
+        <!-- Zoom lives next to the copy actions: the header's top-right corner
+             belongs to the close button, and stacking them made both unusable. -->
+        <q-btn
+          flat
+          no-caps
+          :aria-label="zoomed ? '适应窗口' : '原始大小'"
+          :title="zoomed ? '适应窗口' : '原始大小'"
+          @click="zoomed = !zoomed"
+        >
+          <Minimize2 v-if="zoomed" :size="14" style="margin-right: 6px" />
+          <Maximize2 v-else :size="14" style="margin-right: 6px" />
+          {{ zoomed ? '适应窗口' : '原始大小' }}
+        </q-btn>
         <q-btn v-if="markdownRef" flat no-caps @click="copy(markdownRef, '已复制图片引用')">
           <Link2 :size="14" style="margin-right: 6px" />复制引用
         </q-btn>
@@ -107,7 +111,9 @@ async function copy(text: string, message: string) {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 14px 6px;
+  /* Right padding clears the absolutely positioned close button, so the size
+     label never ends up underneath it. */
+  padding: 12px 46px 6px 14px;
 }
 .image-titles {
   min-width: 0;
@@ -148,5 +154,12 @@ async function copy(text: string, message: string) {
 .image-broken {
   padding: 48px 0;
   font-size: 13px;
+}
+
+/* Three actions share the footer on a phone: tighter padding keeps them on one
+   row instead of wrapping. */
+.dialog-actions :deep(.q-btn) {
+  min-height: 32px;
+  padding: 0 8px;
 }
 </style>

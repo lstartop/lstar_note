@@ -186,3 +186,18 @@ export interface PathOnly {
 export interface SaveInfo {
   mtime: number
 }
+
+/** Archive staged by the backend for the system "save as" dialog. */
+export interface ExportFile {
+  path: string
+  name: string
+  files: number
+  /** The reader closed the "save as" dialog; nothing was written. */
+  cancelled: boolean
+}
+
+/** Outcome of removing pictures that no note references. */
+export interface AssetCleanup {
+  removed: number
+  bytes: number
+}

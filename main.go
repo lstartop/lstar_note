@@ -54,6 +54,9 @@ func main() {
 	application.RegisterEvent[map[string]any]("git:progress")
 	application.RegisterEvent[map[string]any]("sync:done")
 	application.RegisterEvent[map[string]string]("doc:changed")
+	// Emitted by the Android side once the system save dialog has written the
+	// export archive (or failed to).
+	application.RegisterEvent[map[string]any]("note:exported")
 	application.RegisterEvent[bool]("app:before-quit")
 
 	appRef = application.New(application.Options{
@@ -102,6 +105,21 @@ func main() {
 			Title:                title,
 			Directory:            startDir,
 			ButtonText:           "选择",
+		}).PromptForSingleSelection()
+	})
+
+	// Exporting a library asks where to put the zip instead of dropping it into
+	// a folder the reader never chose.
+	core.SetSaveFilePicker(func(title, defaultName, startDir string) (string, error) {
+		return appRef.Dialog.SaveFileWithOptions(&application.SaveFileDialogOptions{
+			Title:                title,
+			Filename:             defaultName,
+			Directory:            startDir,
+			ButtonText:           "保存",
+			CanCreateDirectories: true,
+			Filters: []application.FileFilter{
+				{DisplayName: "Zip 压缩包 (*.zip)", Pattern: "*.zip"},
+			},
 		}).PromptForSingleSelection()
 	})
 

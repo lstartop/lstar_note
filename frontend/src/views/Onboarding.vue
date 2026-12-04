@@ -220,7 +220,7 @@ async function onLoggedOut() {
         <div class="recent-list">
           <button v-for="item in recent" :key="item.id" class="recent-item" @click="openRecent(item.id)">
             <span class="truncate" style="font-weight: 600">{{ item.name }}</span>
-            <span class="muted truncate" style="font-size: 11.5px">{{ item.localPath }}</span>
+            <span class="muted truncate" style="font-size: 11.5px">{{ prettyPath(item.localPath) }}</span>
           </button>
         </div>
       </section>

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   AlertTriangle,
+  Archive,
   ArrowDownToLine,
   ArrowUpFromLine,
   ChevronDown,
@@ -22,7 +23,7 @@ import {
 } from 'lucide-vue-next'
 import type { GitBinding, TreeNode } from '@/api/types'
 import { api } from '@/api/client'
-import { isAndroid } from '@/utils/platform'
+import { isAndroid, prettyPath } from '@/utils/platform'
 import { offerFolderReset } from '@/utils/folderRepair'
 import LayoutShell from '@/components/LayoutShell.vue'
 import FileTree from '@/components/FileTree.vue'
@@ -89,7 +90,8 @@ const conflictBusy = ref(false)
 
 const binding = computed<GitBinding | null>(() => git.status?.binding || workspace.current?.git || null)
 const workspaceTitle = computed(() => workspace.current?.name || '工作区')
-const workspacePath = computed(() => workspace.current?.localPath || '')
+/** Shown under the title: the storage prefix is noise on a phone. */
+const workspacePath = computed(() => prettyPath(workspace.current?.localPath || ''))
 
 const promptTitle = computed(() => {
   switch (promptKind.value) {
@@ -516,12 +518,60 @@ async function performPush() {
 
 async function afterSync(updated: string[]) {
   const wsId = workspace.currentId
-  if (!wsId) return
-  // The git store already refreshed the status and the tree for every sync;
-  // only the open note needs to follow the fresh copy on disk.
-  if (doc.current && updated.includes(doc.current.path) && !doc.dirty) {
-    await doc.open(wsId, doc.current.path, true)
+  const open = doc.current
+  if (!wsId || !open) return
+  if (!updated.includes(open.path)) return
+  // A note deleted on another machine arrives as a deletion, and the pull lists
+  // it among the updated paths. Reopening it would only answer "文章不存在" —
+  // the honest thing is to close the editor, the tree already lost the row.
+  if (tree.tree && !tree.findNode(open.path)) {
+    doc.close()
+    return
+  }
+  // Only the open note needs to follow the fresh copy on disk: the git store
+  // already refreshed the status and the tree for every sync.
+  if (!doc.dirty) {
+    await doc.open(wsId, open.path, true)
     toast('info', '当前文章已更新为远端版本')
+  }
+}
+
+/** The Android WebView exposes its Java bridge on window.wails. */
+type AndroidBridge = { exportFile?: (path: string, name: string) => void }
+
+/**
+ * Exports the whole library as one zip.
+ *
+ * Desktop opens the native "save as" dialog and the archive ends up exactly
+ * where the reader points it. Android packs into the app sandbox and hands the
+ * path to the system save dialog, so no storage permission is needed either
+ * way. Every note and referenced image is included; git metadata and the local
+ * index are not.
+ */
+async function doExport() {
+  const wsId = workspace.currentId
+  if (!wsId) return
+  try {
+    await doc.flush()
+    const file = await api.workspace.export(wsId)
+    // Closing the save dialog is a choice, not a failure: say nothing.
+    if (file.cancelled) return
+    if (file.files === 0) {
+      toast('info', '笔记库还是空的，没有可导出的内容')
+      return
+    }
+    if (isAndroid) {
+      const bridge = (window as unknown as { wails?: AndroidBridge }).wails
+      if (!bridge?.exportFile) {
+        toast('negative', '当前系统不支持保存对话框')
+        return
+      }
+      bridge.exportFile(file.path, file.name)
+      return
+    }
+    toast('positive', `已导出 ${file.files} 个文件到 ${file.path}`)
+  } catch (err) {
+    toastError(err)
   }
 }
 
@@ -753,7 +803,6 @@ function goHome() {
         <q-menu anchor="bottom right" self="top right" :offset="[0, 6]">
         <q-list class="app-menu" style="width: 208px">
           <template v-if="auth.accounts.length">
-            <q-item-label header style="font-size: 11px">账号</q-item-label>
             <q-item v-for="acc in auth.accounts" :key="acc.provider + acc.login">
               <q-item-section avatar style="min-width: 26px">
                 <span class="mini-avatar">
@@ -773,6 +822,9 @@ function goHome() {
           </q-item>
           <q-item v-close-popup clickable @click="remoteOpen = true">
             <q-item-section class="menu-item"><ArrowUpFromLine :size="15" /> 远端仓库</q-item-section>
+          </q-item>
+          <q-item v-close-popup clickable @click="doExport">
+            <q-item-section class="menu-item"><Archive :size="15" /> 导出笔记</q-item-section>
           </q-item>
           <q-item v-close-popup clickable @click="router.push('/settings')">
             <q-item-section class="menu-item"><Settings :size="15" /> 设置</q-item-section>

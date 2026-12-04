@@ -1,28 +1,36 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, BookOpen, Database, FolderOpen, Info, Keyboard, Monitor, MoonStar, RefreshCw, ShieldCheck, Sun } from 'lucide-vue-next'
+import { ArrowLeft, BookOpen, Database, FolderOpen, Info, Keyboard, Monitor, MoonStar, RefreshCw, ShieldCheck, Sun, Trash2 } from 'lucide-vue-next'
 import { Browser } from '@wailsio/runtime'
-import { isAndroid } from '@/utils/platform'
+import { Dialog } from 'quasar'
+import { isAndroid, prettyPath } from '@/utils/platform'
 import { api } from '@/api/client'
 import BrandMark from '@/components/BrandMark.vue'
 import MenuSelect from '@/components/MenuSelect.vue'
 import SyntaxDialog from '@/components/SyntaxDialog.vue'
 import { codeThemeOptions } from '@/editor'
 import { toast, toastError, useUiStore } from '@/stores/ui'
+import { useDocStore } from '@/stores/doc'
+import { useGitStore } from '@/stores/git'
+import { useTreeStore } from '@/stores/tree'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const router = useRouter()
 const ui = useUiStore()
 const workspace = useWorkspaceStore()
+const doc = useDocStore()
+const git = useGitStore()
+const tree = useTreeStore()
 
 const clearing = ref(false)
+const cleaning = ref(false)
 const syntaxOpen = ref(false)
 const fontDraft = ref(ui.fontFamily)
 const branchDraft = ref(ui.defaultBranch)
 
 /** The folder the notes are actually in; empty before a workspace exists. */
-const folderLocation = computed(() => workspace.current?.localPath || '')
+const folderLocation = computed(() => prettyPath(workspace.current?.localPath || ''))
 
 /** Opens the current workspace folder in the system file manager. */
 async function openFolder() {
@@ -80,6 +88,55 @@ async function clearCache() {
   } finally {
     clearing.value = false
   }
+}
+
+/** One yes/no dialog; the cleanup cannot be undone, so it always asks. */
+function confirmClean(): Promise<boolean> {
+  return new Promise((resolve) => {
+    Dialog.create({
+      title: '清除未引用图片',
+      message:
+        '将删除 assets 目录里没有任何文章引用的图片，删除后无法恢复；推送后其他设备也会同步删除。',
+      ok: '清除',
+      cancel: '取消',
+      persistent: true
+    })
+      .onOk(() => resolve(true))
+      .onCancel(() => resolve(false))
+      .onDismiss(() => resolve(false))
+  })
+}
+
+/** Removes the pictures under assets/ that no note mentions. */
+async function cleanUnusedAssets() {
+  const wsId = workspace.currentId
+  if (!wsId) return
+  if (!(await confirmClean())) return
+  cleaning.value = true
+  try {
+    // A note still open in the editor may hold the only reference to a picture
+    // that has not reached the disk yet; write it before scanning.
+    await doc.flush()
+    const res = await api.asset.cleanUnused(wsId)
+    if (res.removed === 0) {
+      toast('info', '没有未引用的图片')
+    } else {
+      toast('positive', `已清除 ${res.removed} 张未引用图片（${sizeText(res.bytes)}）`)
+    }
+    await tree.refresh(wsId)
+    void git.refreshQuiet(wsId)
+  } catch (err) {
+    toastError(err)
+  } finally {
+    cleaning.value = false
+  }
+}
+
+function sizeText(bytes: number): string {
+  if (!bytes) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
 function updateFont() {
@@ -189,6 +246,26 @@ function updateBranch() {
             color="primary"
             @update:model-value="(v: boolean | null) => ui.setShowAssetsDir(!!v)"
           />
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-name">清除未引用图片</div>
+            <div class="setting-desc">
+              删除 assets 目录里没有任何文章引用的图片，删除后不可恢复；推送后其他设备也会同步删除。
+            </div>
+          </div>
+          <q-btn
+            outline
+            no-caps
+            color="primary"
+            :loading="cleaning"
+            :disable="!workspace.currentId"
+            @click="cleanUnusedAssets"
+          >
+            清除
+            <Trash2 :size="14" style="margin-left: 6px" />
+          </q-btn>
         </div>
       </section>
 

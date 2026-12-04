@@ -236,6 +236,19 @@ public class WailsBridge {
     }
 
     /**
+     * Opens the system "save as" dialog for a file staged in the app sandbox.
+     * Called from JS (wails.exportFile) on a WebView thread, so the dialog is
+     * launched from the main thread.
+     */
+    public void launchExport(final String sourcePath, final String suggestedName) {
+        mainHandler.post(() -> {
+            if (activity instanceof MainActivity) {
+                ((MainActivity) activity).launchExport(sourcePath, suggestedName);
+            }
+        });
+    }
+
+    /**
      * Serve an asset from the Go asset server
      */
     public byte[] serveAsset(String path, String method, String headers) {

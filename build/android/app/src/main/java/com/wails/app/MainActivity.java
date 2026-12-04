@@ -80,6 +80,10 @@ public class MainActivity extends AppCompatActivity {
     private static final int WEBVIEW_FILE_CHOOSER_REQUEST = 7004;
     private ValueCallback<Uri[]> webViewFileChooserCallback;
 
+    // Export: the staged zip waiting for the system "save as" dialog.
+    private static final int EXPORT_REQUEST = 7005;
+    private String pendingExportSource;
+
     private File pendingCaptureFile;
     private boolean pendingCaptureIsVideo;
 
@@ -123,6 +127,15 @@ public class MainActivity extends AppCompatActivity {
                 if (!media[0].exists()) {
                     //noinspection ResultOfMethodCallIgnored
                     media[0].mkdirs();
+                }
+                // Keep the media scanner out of the notes: Android/media is
+                // scanned like any shared media folder, so without this every
+                // image a note references would also appear in the gallery.
+                // Created once on first launch; harmless when present.
+                java.io.File noMedia = new java.io.File(media[0], ".nomedia");
+                if (!noMedia.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    noMedia.createNewFile();
                 }
                 java.io.File marker = new java.io.File(getFilesDir(), "external-media-dir.txt");
                 java.io.FileWriter writer = new java.io.FileWriter(marker, false);
@@ -583,9 +596,90 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Hands a staged archive to the system "save as" dialog.
+     *
+     * The app never writes into shared storage directly (that would need "all
+     * files access"); ACTION_CREATE_DOCUMENT returns a uri the reader picked and
+     * grants write access to exactly that file. The export therefore needs no
+     * permission and can land in Downloads, a cloud drive or an SD card.
+     */
+    public void launchExport(String sourcePath, String suggestedName) {
+        if (sourcePath == null || sourcePath.isEmpty()) {
+            emitExport(false, "导出文件不存在");
+            return;
+        }
+        synchronized (this) {
+            if (pendingExportSource != null) {
+                emitExport(false, "上一个导出还在进行中");
+                return;
+            }
+            pendingExportSource = sourcePath;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/zip");
+        intent.putExtra(Intent.EXTRA_TITLE, suggestedName);
+        try {
+            startActivityForResult(intent, EXPORT_REQUEST);
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to launch export dialog", e);
+            pendingExportSource = null;
+            emitExport(false, "系统没有可用的保存对话框");
+        }
+    }
+
+    private void handleExportResult(int resultCode, @Nullable Intent data) {
+        final String source = pendingExportSource;
+        pendingExportSource = null;
+        // Closing the dialog is a decision, not a failure: stay quiet.
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        copyToUri(source, data.getData());
+    }
+
+    /** Copies the staged archive into the uri the reader chose, off the UI thread. */
+    private void copyToUri(final String source, final Uri target) {
+        if (source == null) return;
+        new Thread(() -> {
+            try (InputStream in = new java.io.FileInputStream(source);
+                 OutputStream out = getContentResolver().openOutputStream(target)) {
+                if (out == null) throw new java.io.IOException("无法打开目标文件");
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, read);
+                }
+                out.flush();
+                emitExport(true, null);
+            } catch (Exception e) {
+                Log.e(TAG, "Export failed", e);
+                emitExport(false, "写入失败：" + e.getMessage());
+            }
+        }, "note-export").start();
+    }
+
+    /** Reports an export outcome to the frontend as "note:exported". */
+    private void emitExport(boolean ok, String message) {
+        if (bridge == null) return;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("ok", ok);
+            if (message != null && !message.isEmpty()) payload.put("message", message);
+            bridge.emitEvent("note:exported", payload.toString());
+        } catch (Exception ignored) {
+            // A failed report must not fail the export itself.
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == EXPORT_REQUEST) {
+            handleExportResult(resultCode, data);
+            return;
+        }
         if (requestCode == PHOTO_CAPTURE_REQUEST || requestCode == VIDEO_CAPTURE_REQUEST) {
             handleCaptureResult(resultCode, data);
             return;
