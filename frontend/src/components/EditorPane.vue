@@ -157,10 +157,13 @@ function setPreviewOnly(next: boolean) {
 }
 function setHtmlPreview(next: boolean) {
   want.html = next
-  // HTML preview replaces the rendered half, so it needs that half on screen.
+  // HTML preview lives in the rendered half, so that half must be on screen.
   if (next && !want.preview) setPreview(true)
   editorRef.value?.toggleHtmlPreview(next)
   htmlPreviewOn.value = next
+  // Leaving HTML preview returns to the reader's split / edit choice; without
+  // this the editor would stay on the html half with no preview at all.
+  if (!next) setPreview(want.preview)
 }
 function setCatalog(next: boolean) {
   want.catalog = next
@@ -190,37 +193,46 @@ async function setFull(next: boolean) {
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms))
 
 /**
+ * Replays the reader's mode onto whatever editor instance is on screen. Called
+ * after every content remount so a fresh instance never paints in the wrong
+ * mode for a frame (a flash from split to read-only looked like a double click).
+ */
+function applyViewMode() {
+  const editor = editorRef.value
+  if (!editor) return
+  if (want.previewOnly) {
+    editor.togglePreviewOnly(true)
+    previewOn.value = true
+    previewOnlyOn.value = true
+    return
+  }
+  editor.togglePreviewOnly(false)
+  previewOnlyOn.value = false
+  if (want.html) {
+    editor.toggleHtmlPreview(true)
+    htmlPreviewOn.value = true
+    return
+  }
+  editor.toggleHtmlPreview(false)
+  htmlPreviewOn.value = false
+  editor.togglePreview(want.preview)
+  previewOn.value = want.preview
+}
+
+/**
  * The editor is keyed by document path, so opening another note builds a fresh
  * instance with fresh content (md-editor's incremental swap loses the preview
- * text and scroll box in read-only mode). This replays the mode the reader had
- * picked once that instance is on screen.
+ * text and scroll box in read-only mode). `onRemount` re-applies the mode as
+ * soon as that instance exists; this loop only covers the rare case where the
+ * flags are reset once the content lands.
  */
 async function restoreViewMode() {
   if (!doc.current) return
   viewRestoring = true
   try {
-    for (let attempt = 0; attempt < 10; attempt++) {
-      // The fresh instance finishes its own first render asynchronously, and it
-      // can reset the flags once the content lands — so re-apply until the DOM
-      // actually shows the requested mode.
-      await wait(attempt === 0 ? 50 : 100)
-      if (want.previewOnly) {
-        editorRef.value?.togglePreviewOnly(true)
-        previewOnlyOn.value = true
-        previewOn.value = true
-        const input = document.querySelector<HTMLElement>('.editor-host .md-editor-input-wrapper')
-        if (input && input.getBoundingClientRect().width < 1) return
-      } else if (want.html) {
-        editorRef.value?.togglePreview(true)
-        previewOn.value = true
-        editorRef.value?.toggleHtmlPreview(true)
-        htmlPreviewOn.value = true
-        return
-      } else {
-        editorRef.value?.togglePreview(want.preview)
-        previewOn.value = want.preview
-        return
-      }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await wait(attempt === 0 ? 0 : 90)
+      applyViewMode()
     }
   } finally {
     if (want.catalog) {
@@ -229,7 +241,7 @@ async function restoreViewMode() {
     }
     // Let the freshly mounted instance finish emitting its default state before
     // the mirroring handlers are allowed to overwrite the reader's choice again.
-    window.setTimeout(() => (viewRestoring = false), 240)
+    window.setTimeout(() => (viewRestoring = false), 200)
   }
 }
 
@@ -519,6 +531,8 @@ const saveHint = computed(() => {
           :theme="ui.effectiveTheme"
           :preview-theme="ui.previewTheme"
           :code-theme="ui.codeTheme"
+          :preview="want.html ? false : want.preview"
+          :html-preview="want.html"
           :toolbars="toolbars"
           :footers="[]"
           :no-prettier="false"
@@ -529,6 +543,7 @@ const saveHint = computed(() => {
           :placeholder="'开始写点什么…'"
           @on-upload-img="onUploadImg"
           @on-save="onSaveClick"
+          @on-remount="applyViewMode"
         >
           <template #defToolbars>
             <Mark title="高亮" />

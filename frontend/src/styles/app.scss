@@ -621,6 +621,19 @@ body.body--dark .md-editor-preview mark.mdgn-mark {
   overflow: auto;
 }
 
+/* A fresh editor instance is built whenever the note changes, and its own
+   read-only flag only lands a tick later. Hide the edit half from the very
+   first frame so switching notes in read-only mode never flashes the editor:
+   the input column is the first child of the split wrapper, and the preview
+   column keeps `flex: 1`, so it takes the full width on its own. */
+.editor-host.is-readonly .md-editor-content-wrapper > .md-editor-custom-scrollbar:first-child {
+  display: none;
+}
+/* The split handle carries an inline `display: initial`, so it needs !important. */
+.editor-host.is-readonly .md-editor-resize-operate {
+  display: none !important;
+}
+
 /* Keep every editor overlay below Quasar's dialog layer (z-index 6000) so a
    modal is never covered by editor popups, zoomed images or the code canvas. */
 .md-editor .md-editor-dropdown,
