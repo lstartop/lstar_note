@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { api, ApiError } from '@/api/client'
 import type { DocPayload } from '@/api/types'
+import { forgetDocPath, lastDocPath, rememberDocPath } from '@/utils/session'
 import { toast, toastError, useUiStore } from './ui'
 import { useTreeStore } from './tree'
 import { useGitStore } from './git'
@@ -55,8 +56,12 @@ export const useDocStore = defineStore('doc', () => {
     }, ui.autoSaveMs)
   }
 
-  async function open(workspaceId: string, path: string, force = false) {
-    if (!force && current.value?.path === path && wsId.value === workspaceId) return
+  /**
+   * Returns false when the file could not be read, so a startup restore can
+   * fall back to the default note instead of leaving the editor empty.
+   */
+  async function open(workspaceId: string, path: string, force = false): Promise<boolean> {
+    if (!force && current.value?.path === path && wsId.value === workspaceId) return true
     await flush()
     opening.value = true
     try {
@@ -68,8 +73,11 @@ export const useDocStore = defineStore('doc', () => {
       saveError.value = ''
       lastSavedAt.value = 0
       tree.select(path)
+      rememberDocPath(workspaceId, path)
+      return true
     } catch (err) {
       toastError(err)
+      return false
     } finally {
       opening.value = false
     }
@@ -186,6 +194,7 @@ export const useDocStore = defineStore('doc', () => {
     try {
       const res = await api.doc.rename(id, path, newTitle)
       await tree.refresh(id)
+      if (lastDocPath(id) === path) rememberDocPath(id, res.path)
       if (current.value?.path === path) {
         await open(id, res.path, true)
       }
@@ -203,6 +212,7 @@ export const useDocStore = defineStore('doc', () => {
     await flush()
     try {
       await api.doc.remove(id, path)
+      forgetDocPath(id, path)
       if (current.value?.path === path) {
         current.value = null
         content.value = ''
@@ -226,6 +236,7 @@ export const useDocStore = defineStore('doc', () => {
       const res = await api.doc.move(id, fromPath, toDir)
       await tree.refresh(id)
       tree.select(res.path)
+      if (lastDocPath(id) === fromPath) rememberDocPath(id, res.path)
       if (current.value?.path === fromPath) {
         current.value.path = res.path
       }

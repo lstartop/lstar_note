@@ -25,6 +25,7 @@ import type { GitBinding, TreeNode } from '@/api/types'
 import { api } from '@/api/client'
 import { isAndroid, prettyPath } from '@/utils/platform'
 import { offerFolderReset } from '@/utils/folderRepair'
+import { lastDocPath } from '@/utils/session'
 import LayoutShell from '@/components/LayoutShell.vue'
 import FileTree from '@/components/FileTree.vue'
 import EditorPane from '@/components/EditorPane.vue'
@@ -157,9 +158,15 @@ async function boot(id: string) {
   await ensureNotesFolder()
   await Promise.all([tree.refresh(id), git.refresh(id)])
   void git.fetch(id, true)
-  if (tree.allFiles.length > 0) {
-    const first = tree.allFiles[0]
-    if (!doc.current) void doc.open(id, first.path)
+  if (tree.allFiles.length > 0 && !doc.current) {
+    // Reopen where the reader left off. The file may have been renamed or
+    // deleted on another device, so a memory that no longer matches the tree
+    // silently falls back to the first note.
+    const first = tree.allFiles[0].path
+    const remembered = lastDocPath(id)
+    const target = remembered && tree.findNode(remembered)?.type === 'file' ? remembered : first
+    const opened = await doc.open(id, target)
+    if (!opened && target !== first) await doc.open(id, first)
   }
 }
 

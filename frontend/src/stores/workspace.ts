@@ -5,6 +5,7 @@ import { api } from '@/api/client'
 import type { Workspace } from '@/api/types'
 import { toast, toastError, useUiStore } from './ui'
 import { isAndroid } from '@/utils/platform'
+import { forgetDocPath } from '@/utils/session'
 
 export const useWorkspaceStore = defineStore('workspace', () => {
   const ui = useUiStore()
@@ -104,6 +105,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   async function remove(id: string) {
     try {
       await api.workspace.remove(id)
+      forgetDocPath(id)
       if (currentId.value === id) {
         currentId.value = ''
         LocalStorage.remove('mdgn.workspace')

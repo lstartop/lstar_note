@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { LocalStorage } from 'quasar'
 import { MdEditor, type ExposeParam, type ToolbarNames } from 'md-editor-v3'
 import { ExportPDF, Mark } from '@vavt/v3-extension'
 import {
@@ -97,9 +98,23 @@ const dirtyMark = computed(() => (doc.dirty ? '•' : ''))
 
 /* ------------------------------ view state ------------------------------ */
 
-const previewOn = ref(true)
-const previewOnlyOn = ref(false)
-const htmlPreviewOn = ref(false)
+/** Editing / split / read-only / HTML preview — the four modes the header offers. */
+type ViewMode = 'edit' | 'split' | 'read' | 'html'
+const VIEW_MODE_KEY = 'mdgn.viewMode'
+
+/** The reading mode is a per-device preference, so it survives a restart.
+ *  Unknown or missing values fall back to the platform default below. */
+function savedViewMode(): ViewMode | '' {
+  const raw = LocalStorage.getItem(VIEW_MODE_KEY)
+  return raw === 'edit' || raw === 'split' || raw === 'read' || raw === 'html' ? raw : ''
+}
+
+const initialMode = savedViewMode()
+const defaultPreview = initialMode ? initialMode !== 'edit' : !ui.isMobile
+
+const previewOn = ref(defaultPreview)
+const previewOnlyOn = ref(initialMode === 'read')
+const htmlPreviewOn = ref(initialMode === 'html')
 const catalogOn = ref(false)
 const pageFullOn = ref(false)
 const fullOn = ref(false)
@@ -107,8 +122,25 @@ const fullOn = ref(false)
 /** What the reader picked. md-editor re-creates its content component whenever
  *  the document changes, which resets its own flags, so the intent lives here
  *  and is replayed after every remount. */
-const want = reactive({ preview: !ui.isMobile, previewOnly: false, html: false, catalog: false })
+const want = reactive({
+  preview: defaultPreview,
+  previewOnly: initialMode === 'read',
+  html: initialMode === 'html',
+  catalog: false
+})
 let viewRestoring = false
+
+/** Records the mode the editor is actually in, so the next launch starts there. */
+function rememberViewMode() {
+  const mode: ViewMode = want.html
+    ? 'html'
+    : want.previewOnly
+      ? 'read'
+      : want.preview
+        ? 'split'
+        : 'edit'
+  LocalStorage.set(VIEW_MODE_KEY, mode)
+}
 
 /** Every view command is driven with an explicit target state, so the button
  *  highlight never desyncs from what the editor actually shows. */
@@ -125,6 +157,8 @@ function setPreviewOnly(next: boolean) {
 }
 function setHtmlPreview(next: boolean) {
   want.html = next
+  // HTML preview replaces the rendered half, so it needs that half on screen.
+  if (next && !want.preview) setPreview(true)
   editorRef.value?.toggleHtmlPreview(next)
   htmlPreviewOn.value = next
 }
@@ -177,6 +211,8 @@ async function restoreViewMode() {
         const input = document.querySelector<HTMLElement>('.editor-host .md-editor-input-wrapper')
         if (input && input.getBoundingClientRect().width < 1) return
       } else if (want.html) {
+        editorRef.value?.togglePreview(true)
+        previewOn.value = true
         editorRef.value?.toggleHtmlPreview(true)
         htmlPreviewOn.value = true
         return
@@ -251,15 +287,21 @@ function bindEditorApi() {
   // reset and must not overwrite what the reader picked.
   editor.on('preview', (status) => {
     previewOn.value = status
-    if (!viewRestoring) want.preview = status
+    if (viewRestoring) return
+    want.preview = status
+    rememberViewMode()
   })
   editor.on('previewOnly', (status) => {
     previewOnlyOn.value = status
-    if (!viewRestoring) want.previewOnly = status
+    if (viewRestoring) return
+    want.previewOnly = status
+    rememberViewMode()
   })
   editor.on('htmlPreview', (status) => {
     htmlPreviewOn.value = status
-    if (!viewRestoring) want.html = status
+    if (viewRestoring) return
+    want.html = status
+    rememberViewMode()
   })
   editor.on('catalog', (status) => {
     catalogOn.value = status
@@ -272,8 +314,9 @@ watch(editorRef, () => bindEditorApi(), { flush: 'post' })
 
 onMounted(() => {
   bindEditorApi()
-  // Phones have no room for a split view, so start in edit-only mode there.
-  if (ui.isMobile) setPreview(false)
+  // Phones have no room for a split view, so start in edit-only mode there —
+  // unless the reader already chose a mode that is being restored.
+  if (!initialMode && ui.isMobile) setPreview(false)
   window.addEventListener('mdgn:export-pdf', openExportPdf)
   window.addEventListener('keydown', onKeydown, true)
 })
