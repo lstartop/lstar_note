@@ -119,6 +119,11 @@ const catalogOn = ref(false)
 const pageFullOn = ref(false)
 const fullOn = ref(false)
 
+/** Code blocks longer than this fold on their own; the reader can still open
+ *  them from the block header. 100 lines keeps everyday snippets fully visible
+ *  instead of hiding most of them behind a fold. */
+const CODE_FOLD_THRESHOLD = 100
+
 /** What the reader picked. md-editor re-creates its content component whenever
  *  the document changes, which resets its own flags, so the intent lives here
  *  and is replayed after every remount. */
@@ -252,6 +257,39 @@ watch(
   }
 )
 
+/* ------------------------------ first paint ------------------------------ */
+
+/**
+ * The very first editor of a session is the only one that can still show the
+ * wrong half: the restored mode is replayed by `onRemount`, and the preview
+ * itself only renders after md-editor's render delay. Keep the pane invisible
+ * until both have happened, so the first frame the reader sees is already the
+ * mode they left the app in. Later note switches are handled by the read-only
+ * CSS alone, so this gate never hides a switch.
+ */
+const paneReady = ref(false)
+let paneFrame = 0
+
+function revealFirstPaint() {
+  if (paneReady.value) return
+  const started = performance.now()
+  const tick = () => {
+    if (paneReady.value) return
+    const preview = document.querySelector<HTMLElement>('.editor-host .md-editor-preview')
+    const rendered = !!preview && preview.childElementCount > 0
+    if (rendered || performance.now() - started > 600) {
+      // Two frames: let the replayed mode and the first layout settle before
+      // the pane becomes visible, so no intermediate state is ever painted.
+      paneFrame = requestAnimationFrame(() => {
+        paneFrame = requestAnimationFrame(() => (paneReady.value = true))
+      })
+      return
+    }
+    paneFrame = requestAnimationFrame(tick)
+  }
+  paneFrame = requestAnimationFrame(tick)
+}
+
 /* ------------------------------ scroll helpers ---------------------------- */
 
 const showBackTop = ref(false)
@@ -320,9 +358,44 @@ function bindEditorApi() {
     if (!viewRestoring) want.catalog = status
   })
   editor.on('pageFullscreen', (status) => (pageFullOn.value = status))
+  // The fresh instance starts in md-editor's own default mode; replay the
+  // reader's choice right away instead of waiting for the first remount event.
+  applyViewMode()
+  watchPreviewHeight()
 }
 
-watch(editorRef, () => bindEditorApi(), { flush: 'post' })
+let previewObserver: ResizeObserver | null = null
+let previewFrame = 0
+
+/**
+ * md-editor only recalculates its custom scrollbar on scroll and on window
+ * resize, so content that grows in place — a folded code block opened from its
+ * header, a picture finishing its load — leaves a stale thumb. On a phone that
+ * looks like a scrollbar that cannot be dragged. Nudge the scrollbar's own
+ * listener once per frame whenever the preview changes height.
+ */
+function watchPreviewHeight() {
+  previewObserver?.disconnect()
+  previewObserver = null
+  const preview = document.querySelector<HTMLElement>('.editor-host .md-editor-preview')
+  if (!preview || typeof ResizeObserver === 'undefined') return
+  previewObserver = new ResizeObserver(() => {
+    if (previewFrame) return
+    previewFrame = requestAnimationFrame(() => {
+      previewFrame = 0
+      const wrapper = document.querySelector<HTMLElement>('.editor-host .md-editor-preview-wrapper')
+      // The custom scrollbar listens for `scroll` on the wrapper it wraps, and
+      // recalculates the thumb there — no scroll position is touched.
+      wrapper?.dispatchEvent(new Event('scroll'))
+    })
+  })
+  previewObserver.observe(preview)
+}
+
+watch(editorRef, () => {
+  bindEditorApi()
+  revealFirstPaint()
+}, { flush: 'post' })
 
 onMounted(() => {
   bindEditorApi()
@@ -336,6 +409,9 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('mdgn:export-pdf', openExportPdf)
   window.removeEventListener('keydown', onKeydown, true)
+  previewObserver?.disconnect()
+  if (previewFrame) cancelAnimationFrame(previewFrame)
+  if (paneFrame) cancelAnimationFrame(paneFrame)
 })
 
 /** Escape leaves both the in-window and the native fullscreen view. */
@@ -522,7 +598,15 @@ const saveHint = computed(() => {
         </div>
       </div>
 
-      <div class="editor-host" :class="{ 'is-readonly': want.previewOnly }" @scroll.capture="onPaneScroll">
+      <div
+        class="editor-host"
+        :class="{ 'is-readonly': want.previewOnly, 'is-booting': !paneReady }"
+        @scroll.capture="onPaneScroll"
+      >
+        <!-- `scroll-auto` is off while reading: md-editor's editor <-> preview
+             sync keeps pulling the article back to the hidden editor's
+             scrollTop (0), which made the read-only preview impossible to
+             scroll past the first screen. -->
         <MdEditor
           id="md-editor"
           ref="editorRef"
@@ -533,6 +617,8 @@ const saveHint = computed(() => {
           :code-theme="ui.codeTheme"
           :preview="want.html ? false : want.preview"
           :html-preview="want.html"
+          :auto-fold-threshold="CODE_FOLD_THRESHOLD"
+          :scroll-auto="!want.previewOnly"
           :toolbars="toolbars"
           :footers="[]"
           :no-prettier="false"

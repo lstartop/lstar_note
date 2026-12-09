@@ -599,6 +599,14 @@ body.body--dark .md-editor-preview mark.mdgn-mark {
   color: #1a1a1a !important;
 }
 
+/* First launch: the pane is kept invisible until the restored view mode has
+   been replayed onto the fresh editor and its first preview has rendered, so
+   the opening frame is never the editor half. It keeps its layout box, so
+   revealing it does not shift anything. */
+.editor-host.is-booting {
+  visibility: hidden;
+}
+
 /* Read-only preview: the formatting toolbar has nothing to edit, so it goes
    away and the article gets the full pane. Both platforms now expose the
    toggle in the document header, so this applies everywhere. */
