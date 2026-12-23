@@ -94,6 +94,20 @@ public class WailsJSBridge {
     }
 
     /**
+     * Copy plain text through Android's ClipboardManager.
+     * Called from JavaScript: wails.copyText(text)
+     *
+     * WebView's navigator.clipboard can be missing or reject when the document
+     * loses focus; going straight to the system clipboard works for code block
+     * copy buttons and long code snippets without any extra permission.
+     */
+    @JavascriptInterface
+    public boolean copyText(String text) {
+        if (text == null) return false;
+        return bridge.setClipboardText(text);
+    }
+
+    /**
      * Save a file staged in the app sandbox through the system document picker.
      * Called from JavaScript: wails.exportFile(path, suggestedName)
      *

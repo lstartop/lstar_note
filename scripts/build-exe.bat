@@ -52,7 +52,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo Build OK. Output: bin\lstarnote.exe
+echo Build OK. Output: package\lstarnote.exe
 echo This single file is the portable app - copy it anywhere and double-click.
 echo.
 pause

@@ -121,8 +121,9 @@ tasks:
         mkdir -p {{.BIN_DIR}}
         mkdir -p build/android/app/src/main/jniLibs/$JNI_DIR
 
-        go build -buildmode=c-shared -overlay build/android/overlay.json {{.BUILD_FLAGS}} \
-          -o build/android/app/src/main/jniLibs/$JNI_DIR/libwails.so
+        cd app
+        go build -buildmode=c-shared -overlay ../build/android/overlay.json {{.BUILD_FLAGS}} \
+          -o ../build/android/app/src/main/jniLibs/$JNI_DIR/libwails.so
     vars:
       BUILD_FLAGS: '{{if eq .PRODUCTION "true"}}-tags production,android -trimpath -buildvcs=false -ldflags="-w -s"{{else}}-tags android,debug -buildvcs=false -gcflags=all="-l"{{end}}'
 
@@ -272,27 +273,28 @@ tasks:
   generate:android:overlay:
     internal: true
     summary: Generate Go build overlay that registers the Android main
+    dir: app
     sources:
-      - build/config.yml
+      - ../build/config.yml
     generates:
-      - build/android/overlay.json
-      - build/android/gen/main_android.gen.go
+      - ../build/android/overlay.json
+      - ../build/android/gen/main_android.gen.go
     cmds:
-      - wails3 android overlay:gen -out build/android/overlay.json -config build/config.yml
+      - wails3 android overlay:gen -out ../build/android/overlay.json -config ../build/config.yml
 
   generate:android:bindings:
     internal: true
     summary: Generates bindings for Android
     sources:
-      - "**/*.go"
-      - go.mod
-      - go.sum
+      - "app/**/*.go"
+      - app/go.mod
+      - app/go.sum
     generates:
-      - frontend/bindings/**/*
+      - app/web/bindings/**/*
     cmds:
       # Bindings are generated from the Go AST; CGO is disabled so the NDK
       # is not required for this step
-      - wails3 generate bindings -f '-tags android' -clean=true
+      - wails3 generate bindings -f '-tags android' -clean=true -dir ./app -d ./app/web/bindings
     env:
       GOOS: android
       CGO_ENABLED: 0

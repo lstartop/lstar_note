@@ -2,7 +2,7 @@ version: '3'
 
 vars:
   APP_NAME: "lstarnote"
-  BIN_DIR: "bin"
+  BIN_DIR: "package"
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
   # Target platform for build/package/run, overridden by `GOOS=android`. Only
   # Windows and Android ship, so those are the only Taskfiles wired up.

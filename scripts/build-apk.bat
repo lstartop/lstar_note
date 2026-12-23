@@ -112,7 +112,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo Build OK. Output: bin\lstarnote.apk
+echo Build OK. Output: package\lstarnote.apk
 echo Copy it to your phone and install - it is signed with the debug keystore.
 echo.
 pause

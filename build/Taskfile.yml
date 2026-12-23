@@ -12,13 +12,14 @@ tasks:
     # Universal/multi-arch builds invoke this concurrently from parallel deps;
     # two `go mod tidy` processes racing on go.mod can corrupt it (#4637).
     run: once
+    dir: app
     cmds:
       - go mod tidy
 
   install:frontend:deps:
     summary: Installs frontend dependencies with npm
     run: once
-    dir: frontend
+    dir: app/web
     sources:
       - package.json
       - package-lock.json
@@ -33,9 +34,9 @@ tasks:
   build:frontend:
     label: build:frontend (DEV={{.DEV}})
     summary: Build the frontend project
-    # Parallel deps of the same build would otherwise race on frontend/dist.
+    # Parallel deps of the same build would otherwise race on dist/.
     run: once
-    dir: frontend
+    dir: app/web
     sources:
       - "**/*"
       - exclude: node_modules/**/*
@@ -50,6 +51,8 @@ tasks:
           OBFUSCATED:
             ref: .OBFUSCATED
     cmds:
+      # vite writes to web/dist, which is what app/main.go's
+      # go:embed all:web/dist embeds — no copy step needed.
       - task: frontend:run
         vars:
           SCRIPT: '{{if eq .DEV "true"}}build:dev{{else}}build{{end}}'
@@ -58,7 +61,7 @@ tasks:
 
   frontend:run:
     summary: Runs a frontend npm script
-    dir: frontend
+    dir: app/web
     cmds:
       - npm run {{.SCRIPT}} -q
     vars:
@@ -68,7 +71,7 @@ tasks:
     summary: Runs the frontend dev server
     deps:
       - task: install:frontend:deps
-    dir: frontend
+    dir: app/web
     cmds:
       - npm run dev -- --port {{.VITE_PORT}} --strictPort
 
@@ -79,15 +82,15 @@ tasks:
       - task: go:mod:tidy
     sources:
       - "**/*.[jt]s"
-      - exclude: frontend/**/*
-      - frontend/bindings/**/*  # Rerun when switching between dev/production mode causes changes in output
-      - "**/*.go"
-      - go.mod
-      - go.sum
+      - exclude: app/web/**/*
+      - app/web/bindings/**/*  # Rerun when switching between dev/production mode causes changes in output
+      - "app/**/*.go"
+      - app/go.mod
+      - app/go.sum
     generates:
-      - frontend/bindings/**/*
+      - app/web/bindings/**/*
     cmds:
-      - wails3 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true{{if eq .OBFUSCATED "true"}} -obfuscated{{end}} -ts -i
+      - wails3 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true{{if eq .OBFUSCATED "true"}} -obfuscated{{end}} -ts -i -dir ./app -d ./app/web/bindings
 
   generate:icons:
     summary: Generates the Windows `.ico` from build/appicon.png
