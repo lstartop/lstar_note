@@ -165,24 +165,44 @@ func NewSettingsService(c *Core, version string) *SettingsService {
 	return &SettingsService{core: c, version: version}
 }
 
-// Info bundles settings with environment information.
+// Info bundles settings with environment information and reading state.
 type Info struct {
-	Settings      store.Settings `json:"settings"`
-	SecureStorage bool           `json:"secureStorage"`
-	Version       string         `json:"version"`
-	ConfigDir     string         `json:"configDir"`
-	Platform      string         `json:"platform"`
+	Settings           store.Settings      `json:"settings"`
+	SecureStorage      bool                `json:"secureStorage"`
+	Version            string              `json:"version"`
+	ConfigDir          string              `json:"configDir"`
+	Platform           string              `json:"platform"`
+	CurrentWorkspaceID string              `json:"currentWorkspaceId"`
+	LastDoc            map[string]string   `json:"lastDoc"`
+	TreeExpanded       map[string][]string `json:"treeExpanded"`
+	UIMigrated         bool                `json:"uiMigrated"`
+}
+
+// UIMigration carries the legacy browser localStorage values moved into
+// config.json on the first launch after the upgrade.
+type UIMigration struct {
+	PreviewTheme       string              `json:"previewTheme,omitempty"`
+	CodeTheme          string              `json:"codeTheme,omitempty"`
+	ShowAssetsDir      *bool               `json:"showAssetsDir,omitempty"`
+	LastDoc            map[string]string   `json:"lastDoc,omitempty"`
+	TreeExpanded       map[string][]string `json:"treeExpanded,omitempty"`
+	CurrentWorkspaceID string              `json:"currentWorkspaceId,omitempty"`
 }
 
 // Get returns the current settings.
 func (s *SettingsService) Get() *Result {
 	cfg := s.core.Store().Snapshot()
+	currentID, lastDoc, treeExpanded, migrated := s.core.Store().SessionState()
 	return OK(Info{
-		Settings:      cfg.Settings,
-		SecureStorage: cfg.SecureStorage,
-		Version:       s.version,
-		ConfigDir:     store.Dir(),
-		Platform:      "windows",
+		Settings:           cfg.Settings,
+		SecureStorage:      cfg.SecureStorage,
+		Version:            s.version,
+		ConfigDir:          store.Dir(),
+		Platform:           "windows",
+		CurrentWorkspaceID: currentID,
+		LastDoc:            lastDoc,
+		TreeExpanded:       treeExpanded,
+		UIMigrated:         migrated,
 	})
 }
 
@@ -206,12 +226,161 @@ func (s *SettingsService) Save(next store.Settings) *Result {
 	if next.DefaultBranch == "" {
 		next.DefaultBranch = "main"
 	}
+	if next.PreviewTheme == "" {
+		next.PreviewTheme = s.core.Store().Snapshot().Settings.PreviewTheme
+	}
+	if next.CodeTheme == "" {
+		next.CodeTheme = s.core.Store().Snapshot().Settings.CodeTheme
+	}
+	if next.PreviewTheme == "" {
+		next.PreviewTheme = "github"
+	}
+	if next.CodeTheme == "" {
+		next.CodeTheme = "github"
+	}
 	if err := s.core.Store().Update(func(cfg *store.Config) { cfg.Settings = next }); err != nil {
 		return Fail(err)
 	}
 	// The native title bar is not bound to the CSS theme, so it has to be told
 	// about the new theme explicitly or it keeps the colour it started with.
 	ApplyWindowTheme(next.Theme)
+	return OK(true)
+}
+
+// SetLastDoc remembers the note a workspace had open. An empty path clears
+// the record (used when the note is renamed away or the workspace removed).
+func (s *SettingsService) SetLastDoc(wsID, path string) *Result {
+	wsID = strings.TrimSpace(wsID)
+	if wsID == "" {
+		return OK(true)
+	}
+	path = strings.TrimSpace(path)
+	if path != "" {
+		if _, ok := s.core.Store().FindWorkspace(wsID); !ok {
+			return OK(true)
+		}
+	}
+	err := s.core.Store().Update(func(cfg *store.Config) {
+		if cfg.LastDoc == nil {
+			cfg.LastDoc = map[string]string{}
+		}
+		if path == "" {
+			delete(cfg.LastDoc, wsID)
+			return
+		}
+		cfg.LastDoc[wsID] = path
+	})
+	if err != nil {
+		return Fail(err)
+	}
+	return OK(true)
+}
+
+// SetTreeExpanded remembers which folders are open in a workspace's tree.
+// An empty list clears the record so the tree falls back to its default.
+func (s *SettingsService) SetTreeExpanded(wsID string, paths []string) *Result {
+	wsID = strings.TrimSpace(wsID)
+	if wsID == "" {
+		return OK(true)
+	}
+	cleaned := make([]string, 0, len(paths))
+	seen := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		cleaned = append(cleaned, p)
+	}
+	if len(cleaned) > 0 {
+		if _, ok := s.core.Store().FindWorkspace(wsID); !ok {
+			return OK(true)
+		}
+	}
+	err := s.core.Store().Update(func(cfg *store.Config) {
+		if cfg.TreeExpanded == nil {
+			cfg.TreeExpanded = map[string][]string{}
+		}
+		if len(cleaned) == 0 {
+			delete(cfg.TreeExpanded, wsID)
+			return
+		}
+		cfg.TreeExpanded[wsID] = cleaned
+	})
+	if err != nil {
+		return Fail(err)
+	}
+	return OK(true)
+}
+
+// MigrateUIState copies legacy localStorage values into config.json once.
+// Later clients (another browser, or the desktop build) see UIMigrated and
+// keep the shared state instead of overwriting it with their own storage.
+func (s *SettingsService) MigrateUIState(next UIMigration) *Result {
+	if s.core.Store().Snapshot().UIMigrated {
+		return OK(false)
+	}
+	err := s.core.Store().Update(func(cfg *store.Config) {
+		if cfg.UIMigrated {
+			return
+		}
+		if next.PreviewTheme != "" {
+			cfg.Settings.PreviewTheme = next.PreviewTheme
+		}
+		if next.CodeTheme != "" {
+			cfg.Settings.CodeTheme = next.CodeTheme
+		}
+		if next.ShowAssetsDir != nil {
+			cfg.Settings.ShowAssetsDir = *next.ShowAssetsDir
+		}
+		if cfg.LastDoc == nil {
+			cfg.LastDoc = map[string]string{}
+		}
+		for id, path := range next.LastDoc {
+			if id == "" || path == "" {
+				continue
+			}
+			if _, exists := cfg.LastDoc[id]; !exists {
+				cfg.LastDoc[id] = path
+			}
+		}
+		if cfg.TreeExpanded == nil {
+			cfg.TreeExpanded = map[string][]string{}
+		}
+		for id, list := range next.TreeExpanded {
+			if id == "" {
+				continue
+			}
+			if _, exists := cfg.TreeExpanded[id]; exists {
+				continue
+			}
+			out := make([]string, 0, len(list))
+			seen := make(map[string]bool, len(list))
+			for _, p := range list {
+				if p == "" || seen[p] {
+					continue
+				}
+				seen[p] = true
+				out = append(out, p)
+			}
+			if len(out) > 0 {
+				cfg.TreeExpanded[id] = out
+			}
+		}
+		if next.CurrentWorkspaceID != "" {
+			for _, ws := range cfg.Workspaces {
+				if ws.ID == next.CurrentWorkspaceID {
+					cfg.CurrentWorkspaceID = next.CurrentWorkspaceID
+					break
+				}
+			}
+		}
+		cfg.UIMigrated = true
+	})
+	if err != nil {
+		return Fail(err)
+	}
 	return OK(true)
 }
 

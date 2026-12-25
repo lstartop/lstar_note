@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Events } from '@wailsio/runtime'
 import CommandPalette from '@/components/CommandPalette.vue'
 import SearchDialog from '@/components/SearchDialog.vue'
 import ToastStack from '@/components/ToastStack.vue'
@@ -13,6 +12,7 @@ import { useGitStore } from '@/stores/git'
 import { toast, useUiStore } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { api } from '@/api/client'
+import { onEvent } from '@/api/events'
 import { isAndroid } from '@/utils/platform'
 import { copyText } from '@/utils/clipboard'
 
@@ -27,20 +27,50 @@ const doc = useDocStore()
 let unsubscribe: Array<() => void> = []
 
 function onKeydown(event: KeyboardEvent) {
+  // The finder is a modeless floating window: Escape closes it (its × is the
+  // other way out), unless another modal or menu is sitting on top.
+  if (event.key === 'Escape' && ui.searchOpen) {
+    const target = event.target as HTMLElement | null
+    if (target?.closest?.('.q-dialog, .q-menu')) return
+    event.preventDefault()
+    event.stopPropagation()
+    ui.openSearch(false)
+    return
+  }
+  // F3 / Shift+F3 keep stepping through the in-note matches once the finder
+  // has a keyword; otherwise they open the dialog on its「查找」tab.
+  if (event.key === 'F3') {
+    if (!doc.current) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (ui.searchOpen && ui.searchTab === 'note' && ui.findKeyword.trim()) {
+      ui.requestFindStep(event.shiftKey ? 'previous' : 'next')
+    } else {
+      ui.openSearch(true, 'note')
+    }
+    return
+  }
   const mod = event.ctrlKey || event.metaKey
   if (!mod) return
   const key = event.key.toLowerCase()
   if (key === 's') {
     event.preventDefault()
+    event.stopPropagation()
     void doc.flush().then(() => {
       if (doc.current) toast('info', '已保存')
     })
   } else if (key === 'p' && !event.shiftKey) {
     event.preventDefault()
+    event.stopPropagation()
     ui.openPalette(true)
-  } else if (key === 'f' && event.shiftKey) {
+  } else if (key === 'f') {
+    // One search window, two tabs: Ctrl+F lands on「查找」(the open note),
+    // Ctrl+Shift+F on「文件查找」(every note in the workspace). The event is
+    // stopped while it is still captured on window, otherwise CodeMirror also
+    // opens its own find panel underneath the dialog.
     event.preventDefault()
-    ui.openSearch(true)
+    event.stopPropagation()
+    ui.openSearch(true, event.shiftKey || !doc.current ? 'global' : 'note')
   }
 }
 
@@ -150,9 +180,9 @@ function onAppBack(event: Event) {
     return
   }
 
-  // Any open dialog owns the gesture. Quasar closes its dialogs on Escape,
-  // so synthesise one.
-  if (document.querySelector('.q-dialog')) {
+  // Any open dialog owns the gesture. Quasar closes its dialogs on Escape, so
+  // synthesise one; the floating finder listens for Escape on window, too.
+  if (document.querySelector('.q-dialog, .search-finder')) {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27 }))
     document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', keyCode: 27 }))
     event.preventDefault()
@@ -230,7 +260,10 @@ onMounted(async () => {
   window.addEventListener('resize', onViewportChange)
   window.addEventListener('orientationchange', onViewportChange)
 
-  await Promise.all([ui.load(), auth.load(), workspace.loadAll()])
+  // Settings first: it carries the shared workspace id and reading state
+  // (last note / expanded folders) that the workspace and tree stores need.
+  await ui.load()
+  await Promise.all([auth.load(), workspace.loadAll()])
   if (!workspace.currentId) {
     if (route.path !== '/onboarding') await router.replace('/onboarding')
   } else if (route.path === '/' || route.name === 'onboarding') {
@@ -238,28 +271,24 @@ onMounted(async () => {
   }
 
   unsubscribe.push(
-    Events.On('git:progress', (event) => {
-      const data = (event as unknown as { data: { phase: string; percent: number } }).data
+    onEvent<{ phase: string; percent: number }>('git:progress', (data) => {
       if (data) git.setProgress(data.phase, data.percent)
     }),
-    Events.On('sync:done', (event) => {
-      const data = (event as unknown as { data: { ok: boolean; message: string } }).data
+    onEvent<{ ok: boolean; message: string }>('sync:done', (data) => {
       if (!data) return
       toast(data.ok ? 'positive' : 'negative', data.message)
     }),
-    Events.On('doc:changed', (event) => {
-      const data = (event as unknown as { data: { path: string } }).data
+    onEvent<{ path: string }>('doc:changed', (data) => {
       if (data?.path) void doc.reloadIfCurrent(data.path)
     }),
-    Events.On('note:exported', (event) => {
-      const data = (event as unknown as { data: { ok: boolean; message?: string } }).data
+    onEvent<{ ok: boolean; message?: string }>('note:exported', (data) => {
       if (!data) return
       // Cancelling the system save dialog stays silent; only a real result is
       // worth a message.
       if (data.ok) toast('positive', '笔记库已导出')
       else if (data.message) toast('negative', data.message)
     }),
-    Events.On('app:before-quit', async () => {
+    onEvent('app:before-quit', async () => {
       try {
         await doc.flush()
       } catch {
@@ -269,7 +298,8 @@ onMounted(async () => {
   )
 
   git.watchNetwork()
-  window.addEventListener('keydown', onKeydown)
+  // Capture phase: these shortcuts belong to the app, not to the editor inside it.
+  window.addEventListener('keydown', onKeydown, true)
   document.addEventListener('click', onLinkClick, true)
   document.addEventListener('click', onCopyClick, true)
   // Middle-click would otherwise ask WebView2 to open the page in a new window.

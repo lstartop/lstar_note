@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Browser } from '@wailsio/runtime'
-import { isAndroid } from '@/utils/platform'
 import { accountAvatar } from '@/utils/avatar'
 import { api } from '@/api/client'
 import { Eye, EyeOff, LogOut, ShieldAlert, X } from 'lucide-vue-next'
@@ -53,12 +51,9 @@ async function submit() {
 }
 
 function openTokenPage() {
-  try {
-    if (isAndroid) void api.system.openURL(tokenPage.value)
-    else void Browser.OpenURL(tokenPage.value)
-  } catch (err) {
+  api.system.openURL(tokenPage.value).catch(() => {
     window.open(tokenPage.value, '_blank')
-  }
+  })
 }
 
 async function logout(providerName: string, login: string) {

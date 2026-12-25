@@ -158,6 +158,10 @@ export interface Settings {
   fontFamily: string
   autoSaveMs: number
   defaultBranch: string
+  previewTheme: string
+  codeTheme: string
+  showAssetsDir: boolean
+  showLineNumbers: boolean
 }
 
 export interface AppInfo {
@@ -166,12 +170,28 @@ export interface AppInfo {
   version: string
   configDir: string
   platform: string
+  currentWorkspaceId: string
+  lastDoc: Record<string, string>
+  treeExpanded: Record<string, string[]>
+  uiMigrated: boolean
+}
+
+/** Legacy localStorage values moved into config.json on first launch. */
+export interface UIMigration {
+  previewTheme?: string
+  codeTheme?: string
+  showAssetsDir?: boolean
+  lastDoc?: Record<string, string>
+  treeExpanded?: Record<string, string[]>
+  currentWorkspaceId?: string
 }
 
 export interface SearchHit {
   path: string
   title: string
   snippet: string
+  /** 1-based line of the body match; 0 when only the title matched. */
+  line: number
 }
 
 export interface PathTitle {

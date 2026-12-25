@@ -1,6 +1,5 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { LocalStorage } from 'quasar'
 import { api } from '@/api/client'
 import type { Workspace } from '@/api/types'
 import { toast, toastError, useUiStore } from './ui'
@@ -10,7 +9,7 @@ import { forgetDocPath, forgetExpandedDirs } from '@/utils/session'
 export const useWorkspaceStore = defineStore('workspace', () => {
   const ui = useUiStore()
   const list = ref<Workspace[]>([])
-  const currentId = ref(String(LocalStorage.getItem('mdgn.workspace') || ''))
+  const currentId = ref('')
   const loading = ref(false)
   const booted = ref(false)
 
@@ -27,12 +26,19 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     try {
       const items = await api.workspace.list()
       list.value = items || []
-      if (!list.value.some((w) => w.id === currentId.value)) {
-        currentId.value = list.value[0]?.id || ''
+      // The backend owns the current workspace id (config.json), so the
+      // desktop build and every browser reopen the same folder.
+      const preferred = currentId.value || ui.currentWorkspaceId
+      const next = list.value.find((w) => w.id === preferred)?.id || list.value[0]?.id || ''
+      if (next && next !== ui.currentWorkspaceId) {
+        try {
+          await api.workspace.setCurrent(next)
+        } catch {
+          /* selection still works locally; the next switch retries */
+        }
       }
-      if (currentId.value) {
-        LocalStorage.set('mdgn.workspace', currentId.value)
-      }
+      currentId.value = next
+      ui.currentWorkspaceId = next
     } catch (err) {
       toastError(err)
     } finally {
@@ -46,7 +52,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     try {
       await api.workspace.setCurrent(id)
       currentId.value = id
-      LocalStorage.set('mdgn.workspace', id)
+      ui.currentWorkspaceId = id
       await loadAll()
     } catch (err) {
       toastError(err)
@@ -72,7 +78,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
       const ws = await api.workspace.createLocal(target)
       currentId.value = ws.id
-      LocalStorage.set('mdgn.workspace', ws.id)
+      ui.currentWorkspaceId = ws.id
       await loadAll()
       // No toast on success: opening a folder already shows its notes, and a
       // "已打开" popup over the editor is noise the reader has to dismiss.
@@ -90,7 +96,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     try {
       const ws = await api.workspace.clone(url, destDir, branch || ui.defaultBranch)
       currentId.value = ws.id
-      LocalStorage.set('mdgn.workspace', ws.id)
+      ui.currentWorkspaceId = ws.id
       await loadAll()
       toast('positive', `已克隆「${ws.name}」`)
       return ws
@@ -109,7 +115,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       forgetExpandedDirs(id)
       if (currentId.value === id) {
         currentId.value = ''
-        LocalStorage.remove('mdgn.workspace')
+        ui.currentWorkspaceId = ''
       }
       await loadAll()
       toast('info', '已从列表移除，本地文件未删除')

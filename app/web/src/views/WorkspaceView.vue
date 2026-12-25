@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Eraser,
   Eye,
+  FolderOpen,
   History,
   House,
   Maximize2,
@@ -21,11 +22,11 @@ import {
 } from 'lucide-vue-next'
 import type { GitBinding, TreeNode } from '@/api/types'
 import { api } from '@/api/client'
-import { isAndroid, prettyPath } from '@/utils/platform'
+import { isAndroid, isDesktop, prettyPath } from '@/utils/platform'
 import { offerFolderReset } from '@/utils/folderRepair'
 import { lastDocPath } from '@/utils/session'
 import LayoutShell from '@/components/LayoutShell.vue'
-import FileTree from '@/components/FileTree.vue'
+import SidebarPane from '@/components/SidebarPane.vue'
 import EditorPane from '@/components/EditorPane.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import PromptDialog from '@/components/PromptDialog.vue'
@@ -55,8 +56,18 @@ const git = useGitStore()
 
 const drawer = ref(false)
 const sidebarWidth = ref(Number(localStorage.getItem('mdgn.sidebarWidth')) || 262)
+// Collapsed state and the active sidebar tab are per-device layout choices, so
+// they stay in the browser next to the width instead of in config.json.
+const sidebarCollapsed = ref(localStorage.getItem('mdgn.sidebarCollapsed') === '1')
+const sidebarTab = ref<'files' | 'outline'>(localStorage.getItem('mdgn.sidebarTab') === 'outline' ? 'outline' : 'files')
 // Exposes the page-fullscreen command driven from the top bar.
 const editorPane = ref<InstanceType<typeof EditorPane> | null>(null)
+
+function onOutlineSelect(index: number) {
+  void editorPane.value?.scrollToHeading(index)
+  // On a phone the outline is a drawer; jumping should reveal the article.
+  if (ui.isMobile) drawer.value = false
+}
 
 const imageOpen = ref(false)
 const imageNode = ref<TreeNode | null>(null)
@@ -91,6 +102,26 @@ const binding = computed<GitBinding | null>(() => git.status?.binding || workspa
 const workspaceTitle = computed(() => workspace.current?.name || '工作区')
 /** Shown under the title: the storage prefix is noise on a phone. */
 const workspacePath = computed(() => prettyPath(workspace.current?.localPath || ''))
+
+/** Recent folders offered in the title menu, minus the one already open. */
+const recentOthers = computed(() =>
+  workspace.recent.filter((w) => w.mode !== 'missing' && w.id !== workspace.currentId)
+)
+
+/** Jumps to another known workspace; boot() flushes the open note first. */
+async function switchWorkspace(id: string) {
+  if (!id || id === workspace.currentId) return
+  await router.push(`/ws/${id}`)
+}
+
+/** Desktop / web: pick any folder and open it as the current workspace. */
+async function openFolder() {
+  // Unsaved edits belong to the folder being left, so they are written before
+  // the store switches the current workspace.
+  await doc.flush()
+  const ws = await workspace.createLocal()
+  if (ws && ws.id !== props.id) await router.push(`/ws/${ws.id}`)
+}
 
 const promptTitle = computed(() => {
   switch (promptKind.value) {
@@ -247,6 +278,16 @@ watch(
 watch(
   () => sidebarWidth.value,
   (value) => localStorage.setItem('mdgn.sidebarWidth', String(value))
+)
+
+watch(
+  () => sidebarCollapsed.value,
+  (value) => localStorage.setItem('mdgn.sidebarCollapsed', value ? '1' : '0')
+)
+
+watch(
+  () => sidebarTab.value,
+  (value) => localStorage.setItem('mdgn.sidebarTab', value)
 )
 
 /* ------------------------------- actions ------------------------------- */
@@ -661,6 +702,7 @@ function goHome() {
 <template>
   <LayoutShell
     v-model:drawer="drawer"
+    v-model:collapsed="sidebarCollapsed"
     v-model:sidebar-width="sidebarWidth"
   >
     <template #toolbar>
@@ -673,16 +715,45 @@ function goHome() {
       <q-btn flat dense no-caps class="ws-switch">
         <span class="truncate ws-name">{{ workspaceTitle }}</span>
         <ChevronDown :size="14" class="muted" style="margin-left: 4px" />
-        <!-- No workspace switching here any more: the menu only identifies the
-             current folder (full path) and offers to empty it. Changing
-             workspaces happens on the home screen. -->
+        <!-- The menu names the current folder, lets a PC reader jump to a
+             recent one or pick a new folder, and can empty the current one.
+             A phone keeps one fixed folder, so it only shows the danger
+             action there. -->
         <q-menu anchor="bottom left" self="top left" :offset="[0, 6]">
         <q-list class="app-menu ws-menu">
           <q-item class="ws-path-row">
             <q-item-section>
-              <div class="ws-path" :title="workspacePath">{{ workspacePath || '尚未打开工作区' }}</div>
+              <div class="ws-path-line">
+                <div class="ws-path" :title="workspacePath">{{ workspacePath || '尚未打开工作区' }}</div>
+                <span class="ws-count" :title="`共 ${tree.allFiles.length} 篇文章`">{{ tree.allFiles.length }} 篇</span>
+              </div>
             </q-item-section>
           </q-item>
+          <template v-if="isDesktop">
+            <q-separator spaced />
+            <q-item v-close-popup clickable @click="openFolder">
+              <q-item-section class="menu-item"><FolderOpen :size="15" /> 打开文件夹…</q-item-section>
+            </q-item>
+            <template v-if="recentOthers.length">
+              <q-separator spaced />
+              <q-item-label header class="ws-recent-label">最近打开</q-item-label>
+              <q-item
+                v-for="item in recentOthers"
+                :key="item.id"
+                v-close-popup
+                clickable
+                class="ws-recent"
+                @click="switchWorkspace(item.id)"
+              >
+                <q-item-section>
+                  <div class="ws-recent-name truncate">{{ item.name }}</div>
+                  <div class="ws-recent-path truncate" :title="prettyPath(item.localPath)">
+                    {{ prettyPath(item.localPath) }}
+                  </div>
+                </q-item-section>
+              </q-item>
+            </template>
+          </template>
           <q-separator spaced />
           <q-item v-close-popup clickable :disable="!workspace.current" @click="askResetWorkspace">
             <q-item-section class="menu-item menu-item--danger"><Eraser :size="15" /> 清空文件</q-item-section>
@@ -830,7 +901,8 @@ function goHome() {
     </template>
 
     <template #sidebar>
-      <FileTree
+      <SidebarPane
+        v-model:tab="sidebarTab"
         @refresh="refreshTree"
         @new-doc="openNewDoc"
         @new-dir="openNewDir"
@@ -839,6 +911,7 @@ function goHome() {
         @move-request="openMove"
         @resolve-conflict="openConflict"
         @open-image="openImage"
+        @outline-select="onOutlineSelect"
       />
     </template>
 
@@ -963,13 +1036,81 @@ function goHome() {
   min-height: 0;
   padding: 6px 6px 2px;
 }
+/* Path and note count share one row: the count used to sit in the sidebar
+   header, which now belongs to the 文件 / 大纲 tabs. */
+.ws-path-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+}
+.ws-count {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
 /* The full path wraps instead of truncating: it is the only place that tells
    the reader where the notes actually live. */
 .ws-path {
+  flex: 1;
+  min-width: 0;
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--muted);
   word-break: break-all;
+}
+/* Recent folders: name on top, path underneath, both on one clickable row. */
+.ws-recent {
+  min-height: 0;
+  padding: 5px 10px;
+}
+/* q-item-section defaults to min-width:auto, which lets a long path push the
+   menu wider instead of truncating inside it. */
+.ws-recent :deep(.q-item__section) {
+  min-width: 0;
+}
+/* q-item-section defaults to min-width:auto, which lets a long path push the
+   menu wider instead of truncating inside it. */
+.ws-recent :deep(.q-item__section) {
+  min-width: 0;
+}
+.ws-recent-name,
+.ws-recent-path {
+  /* q-item-section aligns its children to the start, so a nowrap block keeps
+     its full intrinsic width unless it is capped to the section. */
+  max-width: 100%;
+  min-width: 0;
+}
+.ws-recent-name,
+.ws-recent-path {
+  /* q-item-section aligns its children to the start, so a nowrap block keeps
+     its full intrinsic width unless it is capped to the section. */
+  max-width: 100%;
+  min-width: 0;
+}
+.ws-recent-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text);
+}
+.ws-recent-path {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.ws-recent-label {
+  min-height: 0;
+  padding: 2px 10px 4px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.4px;
+  color: var(--muted);
 }
 .ws-name {
   max-width: 170px;

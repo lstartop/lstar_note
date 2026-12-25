@@ -219,6 +219,8 @@ func (s *WorkspaceService) Remove(id string) *Result {
 			}
 		}
 		cfg.Workspaces = out
+		delete(cfg.LastDoc, id)
+		delete(cfg.TreeExpanded, id)
 		if cfg.CurrentWorkspaceID == id {
 			cfg.CurrentWorkspaceID = ""
 			if len(out) > 0 {

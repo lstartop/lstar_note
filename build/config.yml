@@ -11,7 +11,7 @@ info:
   description: "本地优先的 Markdown 笔记，内置 Git 同步" # The application description
   copyright: "(c) 2026, MD-Git Notes" # Copyright text
   comments: "跨 Windows / Android 的 Markdown 笔记应用" # Comments
-  version: "1.1.0" # The application version
+  version: "2.0.0" # The application version
 
 # Dev mode configuration
 dev_mode:

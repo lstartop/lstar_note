@@ -12,9 +12,11 @@ import {
   Search,
   Settings,
   Sun,
+  TextSearch,
   X
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
+import { useDocStore } from '@/stores/doc'
 import { useUiStore } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 
@@ -27,6 +29,7 @@ interface Command {
 }
 
 const ui = useUiStore()
+const doc = useDocStore()
 const workspace = useWorkspaceStore()
 const router = useRouter()
 
@@ -55,10 +58,17 @@ const commands = computed<Command[]>(() => [
   },
   {
     id: 'search',
-    label: '搜索笔记',
-    hint: '文件名与正文关键词',
+    label: '搜索全部笔记',
+    hint: '文件名与正文 (Ctrl+Shift+F)',
     icon: Search,
-    run: () => ui.openSearch(true)
+    run: () => ui.openSearch(true, 'global')
+  },
+  {
+    id: 'find-in-doc',
+    label: '在当前文章中查找',
+    hint: '定位到匹配行 (Ctrl+F)',
+    icon: TextSearch,
+    run: () => ui.openSearch(true, doc.current ? 'note' : 'global')
   },
   {
     id: 'export-pdf',

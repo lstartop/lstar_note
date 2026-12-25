@@ -516,6 +516,48 @@ body.body--dark .editor-host .cm-content {
   padding-bottom: 80px;
 }
 
+/* Optional line numbers: a quiet gutter that sits on the editor surface and
+   follows the app's palette instead of CodeMirror's default grey strip. */
+.editor-host .cm-editor .cm-gutters {
+  background: var(--surface) !important;
+  border-right: none;
+  color: var(--muted) !important;
+}
+.editor-host .cm-lineNumbers .cm-gutterElement {
+  min-width: 34px;
+  padding: 0 10px 0 8px;
+  font-family: var(--mono-font);
+  font-size: 12px;
+  line-height: inherit;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+  user-select: none;
+}
+.editor-host .cm-activeLineGutter {
+  background: transparent !important;
+  color: var(--text) !important;
+  opacity: 0.85;
+}
+
+/* In-article find: every match gets a soft yellow wash and the one the find
+   bar is sitting on gets a stronger mark, so the jump is obvious in both
+   themes. (CodeMirror's built-in palette is magenta and clashes with the app.) */
+.editor-host .cm-searchMatch {
+  background-color: rgba(255, 205, 60, 0.34);
+  border-radius: 2px;
+}
+.editor-host .cm-searchMatch.cm-searchMatch-selected {
+  background-color: rgba(255, 176, 0, 0.62);
+  box-shadow: 0 0 0 1px rgba(214, 130, 0, 0.55);
+}
+body.body--dark .editor-host .cm-searchMatch {
+  background-color: rgba(255, 205, 60, 0.26);
+}
+body.body--dark .editor-host .cm-searchMatch.cm-searchMatch-selected {
+  background-color: rgba(255, 176, 0, 0.52);
+  box-shadow: 0 0 0 1px rgba(255, 196, 90, 0.55);
+}
+
 .editor-host .md-editor-toolbar-wrapper {
   border-bottom: 1px solid var(--border);
   background: var(--surface);
@@ -537,53 +579,6 @@ body.body--dark .editor-host .cm-content {
   .editor-host .md-editor-toolbar-item {
     flex: none;
   }
-}
-
-/* md-editor hardcodes a green accent for the outline; keep it on brand. */
-.md-editor-catalog-indicator {
-  background-color: var(--primary) !important;
-}
-/* The built-in outline panel defaults to 200px, which truncates Chinese
-   headings after two or three levels. 236px fits a level-3 heading with room
-   for airy padding, without eating the reading column. */
-.md-editor-catalog-fixed,
-.editor-host .md-editor-catalog-fixed {
-  width: 236px;
-  max-height: 100%;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
-  overflow: hidden;
-}
-.md-editor-catalog-fixed .md-editor-catalog,
-.md-editor-catalog-fixed .md-editor-catalog-editor,
-.editor-host .md-editor-catalog-editor {
-  width: 100%;
-}
-.md-editor-catalog-active > span {
-  color: var(--primary) !important;
-}
-.md-editor-catalog-link span:hover {
-  color: var(--primary) !important;
-}
-.md-editor-catalog-editor {
-  background-color: var(--surface);
-  border-inline-start: none;
-  width: 100%;
-  padding: 10px 12px 16px;
-  max-height: calc(100vh - 220px);
-}
-.md-editor-catalog-link {
-  padding-block: 3px;
-  line-height: 1.55;
-  border-radius: 5px;
-}
-.md-editor-catalog-link span {
-  color: var(--muted);
-}
-.md-editor-catalog-active > span {
-  font-weight: 600;
 }
 
 /* md-editor pins the code block header at z-index 10000 while it is sticky, so
@@ -659,7 +654,6 @@ body.body--dark .md-editor-preview mark.mdgn-mark {
 .md-editor .md-editor-dropdown,
 .md-editor-modal-mask,
 .md-editor .md-editor-modal,
-.md-editor-catalog-fixed,
 .md-editor-fullscreen,
 .md-editor .md-editor-fullscreen {
   z-index: 5000 !important;
@@ -683,28 +677,6 @@ body.body--dark .md-editor-preview mark.mdgn-mark {
   color: var(--muted);
   background: var(--surface);
   flex-shrink: 0;
-}
-
-.catalog-pane {
-  width: 200px;
-  border-left: 1px solid var(--border);
-  background: var(--surface);
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  overflow: hidden;
-}
-
-.catalog-scroll {
-  flex: 1;
-  overflow: auto;
-  padding: 4px 6px 12px;
-}
-
-.catalog-empty {
-  padding: 14px;
-  font-size: 12px;
-  color: var(--muted);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1029,9 +1001,6 @@ body.body--dark .md-editor-preview mark.mdgn-mark {
   .resize-handle {
     display: none;
   }
-  .catalog-pane {
-    display: none;
-  }
   .editor-host .md-editor-preview {
     padding: 8px 16px 72px;
   }
@@ -1045,4 +1014,16 @@ body.body--dark .md-editor-preview mark.mdgn-mark {
   .only-mobile {
     display: none !important;
   }
+}
+
+/* ---------------------------------------------------------------------------
+   In-note find in the rendered preview (CSS Custom Highlight API).
+   The preview DOM is never wrapped or mutated, so md-editor's incremental
+   renderer keeps its nodes; these rules only paint the ranges it reports.
+   --------------------------------------------------------------------------- */
+::highlight(ls-find) {
+  background-color: rgba(255, 208, 0, 0.36);
+}
+::highlight(ls-find-current) {
+  background-color: rgba(255, 145, 0, 0.72);
 }

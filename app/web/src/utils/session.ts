@@ -1,84 +1,72 @@
-import { LocalStorage } from 'quasar'
+import { api } from '@/api/client'
 
 /**
- * The note each workspace had open when the app was last used. Stored per
- * workspace so switching workspaces does not send the reader to an unrelated
- * file; the workspace id itself already lives in local storage.
- *
- * Only the path is remembered — content always comes from disk, and a missing
- * path is treated as "no memory" (the caller falls back to the first note).
+ * Per-workspace reading state (last open note, expanded folders). It lives in
+ * the backend's config.json so the desktop build and every browser share one
+ * state and a port change or cleared site data does not lose it. The maps here
+ * are a synchronous cache filled at startup, because the tree/doc stores read
+ * them during render; writes update the cache and persist in the background.
  */
-const KEY = 'mdgn.lastDoc'
+let lastDocs: Record<string, string> = {}
+let expanded: Record<string, string[]> = {}
 
-function read(): Record<string, string> {
-  const raw = LocalStorage.getItem(KEY)
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-  return raw as Record<string, string>
+/** Fills the cache from `settings.Get` (called once during boot). */
+export function initSession(data?: {
+  lastDoc?: Record<string, string> | null
+  treeExpanded?: Record<string, string[]> | null
+}) {
+  lastDocs = {}
+  for (const [id, path] of Object.entries(data?.lastDoc || {})) {
+    if (id && typeof path === 'string' && path) lastDocs[id] = path
+  }
+  expanded = {}
+  for (const [id, list] of Object.entries(data?.treeExpanded || {})) {
+    if (!id || !Array.isArray(list)) continue
+    const clean = list.filter((p): p is string => typeof p === 'string' && p !== '')
+    if (clean.length) expanded[id] = Array.from(new Set(clean))
+  }
 }
 
 export function lastDocPath(wsId: string): string {
   if (!wsId) return ''
-  return read()[wsId] || ''
+  return lastDocs[wsId] || ''
 }
 
 export function rememberDocPath(wsId: string, path: string) {
-  if (!wsId || !path) return
-  const map = read()
-  if (map[wsId] === path) return
-  map[wsId] = path
-  LocalStorage.set(KEY, map)
+  if (!wsId || !path || lastDocs[wsId] === path) return
+  lastDocs[wsId] = path
+  void api.settings.setLastDoc(wsId, path).catch(() => {
+    /* reading state is best-effort; the next open just falls back */
+  })
 }
 
 /** Drops the memory; with a path, only when that path is the remembered one. */
 export function forgetDocPath(wsId: string, path = '') {
-  if (!wsId) return
-  const map = read()
-  if (!(wsId in map)) return
-  if (path && map[wsId] !== path) return
-  delete map[wsId]
-  LocalStorage.set(KEY, map)
-}
-
-/**
- * Expanded folders per workspace, so reopening the app (or switching back to a
- * workspace) shows the tree the reader left behind instead of re-expanding it
- * from scratch. Paths that no longer exist are ignored by the tree.
- */
-const EXPANDED_KEY = 'mdgn.treeExpanded'
-
-function readExpanded(): Record<string, string[]> {
-  const raw = LocalStorage.getItem(EXPANDED_KEY)
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-  const out: Record<string, string[]> = {}
-  for (const [id, list] of Object.entries(raw as Record<string, unknown>)) {
-    if (Array.isArray(list)) {
-      out[id] = list.filter((p): p is string => typeof p === 'string' && p !== '')
-    }
-  }
-  return out
+  if (!wsId || !(wsId in lastDocs)) return
+  if (path && lastDocs[wsId] !== path) return
+  delete lastDocs[wsId]
+  void api.settings.setLastDoc(wsId, '').catch(() => {})
 }
 
 /** Returns null when the workspace has never recorded its expansion. */
 export function expandedDirs(wsId: string): string[] | null {
   if (!wsId) return null
-  const saved = readExpanded()[wsId]
+  const saved = expanded[wsId]
   return Array.isArray(saved) ? saved : null
 }
 
 export function rememberExpandedDirs(wsId: string, paths: string[]) {
   if (!wsId) return
-  const map = readExpanded()
   const next = Array.from(new Set(paths.filter(Boolean)))
-  const prev = map[wsId]
+  const prev = expanded[wsId]
   if (prev && prev.length === next.length && prev.every((p, i) => p === next[i])) return
-  map[wsId] = next
-  LocalStorage.set(EXPANDED_KEY, map)
+  if (next.length) expanded[wsId] = next
+  else delete expanded[wsId]
+  void api.settings.setTreeExpanded(wsId, next).catch(() => {})
 }
 
 export function forgetExpandedDirs(wsId: string) {
-  if (!wsId) return
-  const map = readExpanded()
-  if (!(wsId in map)) return
-  delete map[wsId]
-  LocalStorage.set(EXPANDED_KEY, map)
+  if (!wsId || !(wsId in expanded)) return
+  delete expanded[wsId]
+  void api.settings.setTreeExpanded(wsId, []).catch(() => {})
 }

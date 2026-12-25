@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"md-git-notes/internal/doc"
 	"md-git-notes/internal/errs"
@@ -46,6 +47,9 @@ type SearchHit struct {
 	Path    string `json:"path"`
 	Title   string `json:"title"`
 	Snippet string `json:"snippet"`
+	// Line is the 1-based line of the first body match; 0 when only the
+	// title matched, so the reader opens the note at the top.
+	Line int `json:"line"`
 }
 
 // TreeService exposes the file tree (spec 9.2).
@@ -347,21 +351,36 @@ func (s *DocService) Search(wsID, keyword string, limit int) *Result {
 		lowerTitle := strings.ToLower(title)
 		lowerBody := strings.ToLower(body)
 		snippet := ""
+		line := 0
 		if idx := strings.Index(lowerTitle, kw); idx >= 0 {
 			snippet = "标题匹配：" + title
 		} else if idx := strings.Index(lowerBody, kw); idx >= 0 {
+			// The hit jumps straight to the matching line in the editor.
+			line = 1 + strings.Count(lowerBody[:idx], "\n")
+			// Offsets come from a byte search, so snap both ends onto rune
+			// boundaries: a slice that cuts a Chinese character leaves a
+			// replacement glyph at the start of the snippet.
 			start := idx - 30
 			if start < 0 {
 				start = 0
 			}
+			for start < len(body) && !utf8.RuneStart(body[start]) {
+				start++
+			}
 			end := idx + len(kw) + 40
+			if end > len(body) {
+				end = len(body)
+			}
+			for end > start && end < len(body) && !utf8.RuneStart(body[end]) {
+				end--
+			}
 			if end > len(body) {
 				end = len(body)
 			}
 			snippet = strings.ReplaceAll(body[start:end], "\n", " ")
 		}
 		if snippet != "" {
-			hits = append(hits, SearchHit{Path: rel, Title: title, Snippet: snippet})
+			hits = append(hits, SearchHit{Path: rel, Title: title, Snippet: snippet, Line: line})
 		}
 		return nil
 	})

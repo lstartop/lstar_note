@@ -17,10 +17,87 @@ import (
 //go:embed all:web/dist
 var assets embed.FS
 
+//go:embed assets/tray.ico
+var trayIcon []byte
+
+// defaultWebMode is set to "true" through -ldflags for the browser-mode
+// executable (lstarnote-web.exe). The desktop build leaves it empty.
+var defaultWebMode = ""
+
 // appVersion is shown in the settings page.
-const appVersion = "1.1.0"
+const appVersion = "2.0.0"
+
+// services bundles every backend service so the desktop and web entry points
+// share one construction path.
+type services struct {
+	workspace *app.WorkspaceService
+	tree      *app.TreeService
+	doc       *app.DocService
+	dir       *app.DirService
+	asset     *app.AssetService
+	auth      *app.AuthService
+	system    *app.SystemService
+	remote    *app.RemoteService
+	git       *app.GitService
+	settings  *app.SettingsService
+	window    *app.WindowService
+	assetHTTP *app.AssetHTTP
+}
+
+func newServices(core *app.Core) *services {
+	return &services{
+		workspace: app.NewWorkspaceService(core),
+		tree:      app.NewTreeService(core),
+		doc:       app.NewDocService(core),
+		dir:       app.NewDirService(core),
+		asset:     app.NewAssetService(core),
+		auth:      app.NewAuthService(core),
+		system:    app.NewSystemService(),
+		remote:    app.NewRemoteService(core),
+		git:       app.NewGitService(core),
+		settings:  app.NewSettingsService(core, appVersion),
+		window:    app.NewWindowService(core),
+		assetHTTP: app.NewAssetHTTP(core),
+	}
+}
+
+func (s *services) wailsServices() []application.Service {
+	return []application.Service{
+		application.NewService(s.workspace),
+		application.NewService(s.tree),
+		application.NewService(s.doc),
+		application.NewService(s.dir),
+		application.NewService(s.asset),
+		application.NewService(s.auth),
+		application.NewService(s.system),
+		application.NewService(s.remote),
+		application.NewService(s.git),
+		application.NewService(s.settings),
+		application.NewService(s.window),
+		// Serves workspace images to Markdown previews (spec 11.4).
+		application.NewServiceWithOptions(s.assetHTTP, application.ServiceOptions{Route: "/ws-asset/"}),
+	}
+}
 
 func main() {
+	webMode := defaultWebMode == "true"
+	noOpen := false
+	for _, arg := range os.Args[1:] {
+		switch arg {
+		case "--web", "-web":
+			webMode = true
+		case "--no-open":
+			noOpen = true
+		}
+	}
+	if webMode {
+		runWeb(noOpen)
+		return
+	}
+	runDesktop()
+}
+
+func runDesktop() {
 	if !webView2Available() {
 		showWebView2Hint()
 		return
@@ -38,18 +115,7 @@ func main() {
 			appRef.Event.Emit(name, data)
 		}
 	})
-
-	workspaceSvc := app.NewWorkspaceService(core)
-	treeSvc := app.NewTreeService(core)
-	docSvc := app.NewDocService(core)
-	dirSvc := app.NewDirService(core)
-	assetSvc := app.NewAssetService(core)
-	authSvc := app.NewAuthService(core)
-	remoteSvc := app.NewRemoteService(core)
-	gitSvc := app.NewGitService(core)
-	settingsSvc := app.NewSettingsService(core, appVersion)
-	windowSvc := app.NewWindowService(core)
-	assetHTTP := app.NewAssetHTTP(core)
+	svcs := newServices(core)
 
 	application.RegisterEvent[map[string]any]("git:progress")
 	application.RegisterEvent[map[string]any]("sync:done")
@@ -62,21 +128,7 @@ func main() {
 	appRef = application.New(application.Options{
 		Name:        "Lstar Note",
 		Description: "本地优先的 Markdown 笔记应用，可选绑定 GitHub / Gitee 同步",
-		Services: []application.Service{
-			application.NewService(workspaceSvc),
-			application.NewService(treeSvc),
-			application.NewService(docSvc),
-			application.NewService(dirSvc),
-			application.NewService(assetSvc),
-			application.NewService(authSvc),
-			application.NewService(app.NewSystemService()),
-			application.NewService(remoteSvc),
-			application.NewService(gitSvc),
-			application.NewService(settingsSvc),
-			application.NewService(windowSvc),
-			// Serves workspace images to Markdown previews (spec 11.4).
-			application.NewServiceWithOptions(assetHTTP, application.ServiceOptions{Route: "/ws-asset/"}),
-		},
+		Services:    svcs.wailsServices(),
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},

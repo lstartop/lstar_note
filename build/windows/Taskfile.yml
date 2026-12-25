@@ -55,6 +55,32 @@ tasks:
       CGO_ENABLED: '{{.CGO_ENABLED | default "0"}}'
       GOARCH: '{{.ARCH | default ARCH}}'
 
+  build:web:
+    summary: Builds the browser-mode executable (tray icon + local HTTP server)
+    dir: app
+    deps:
+      - task: common:go:mod:tidy
+      - task: common:build:frontend
+        vars:
+          BUILD_FLAGS:
+            ref: .BUILD_FLAGS
+          OBFUSCATED:
+            ref: .OBFUSCATED
+          DEV:
+            ref: .DEV
+      - task: common:generate:icons
+    cmds:
+      - task: generate:syso
+        vars:
+          ARCH: amd64
+      - go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui -X main.defaultWebMode=true" -o "../{{.BIN_DIR}}/{{.APP_NAME}}-web.exe"
+      - cmd: powershell Remove-item *.syso
+        platforms: [windows]
+    env:
+      GOOS: windows
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+
   package:
     summary: Packages the application
     cmds:

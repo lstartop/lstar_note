@@ -8,25 +8,25 @@ import { Menu } from 'lucide-vue-next'
  */
 const props = defineProps<{
   drawer: boolean
-  asideVisible?: boolean
+  collapsed: boolean
   sidebarWidth: number
 }>()
 
 const emit = defineEmits<{
   (e: 'update:drawer', value: boolean): void
+  (e: 'update:collapsed', value: boolean): void
   (e: 'update:sidebarWidth', value: number): void
 }>()
 
 const resizing = ref(false)
 const viewportWidth = ref(window.innerWidth)
 
-// Collapse the tree pane entirely; remembered across sessions like the width.
-const collapsed = ref(localStorage.getItem('mdgn.sidebarCollapsed') === '1')
+// Collapse the tree pane entirely; the owner remembers the choice across
+// sessions next to the width.
 function toggleCollapsed() {
-  collapsed.value = !collapsed.value
-  localStorage.setItem('mdgn.sidebarCollapsed', collapsed.value ? '1' : '0')
+  emit('update:collapsed', !props.collapsed)
 }
-const effectiveWidth = computed(() => (collapsed.value ? 0 : props.sidebarWidth))
+const effectiveWidth = computed(() => (props.collapsed ? 0 : props.sidebarWidth))
 // Mobile drawer: a phone panel, not a second screen. Capped so a file tree
 // still leaves the page visible behind it, and never wider than ~3/4 of the
 // viewport on small handsets.
@@ -79,20 +79,20 @@ function startResize(event: MouseEvent) {
     </div>
 
     <div class="content-row">
-      <aside class="sidebar only-desktop" :class="{ 'sidebar--collapsed': collapsed }" :style="widthStyle">
+      <aside class="sidebar only-desktop" :class="{ 'sidebar--collapsed': props.collapsed }" :style="widthStyle">
         <slot name="sidebar" />
       </aside>
       <div class="resize-handle only-desktop" role="separator" @mousedown="startResize">
         <button
           class="collapse-btn"
           type="button"
-          :aria-label="collapsed ? '展开文件列表' : '收起文件列表'"
-          :title="collapsed ? '展开文件列表' : '收起文件列表'"
+          :aria-label="props.collapsed ? '展开侧边栏' : '收起侧边栏'"
+          :title="props.collapsed ? '展开侧边栏' : '收起侧边栏'"
           @mousedown.stop
           @click="toggleCollapsed"
         >
           <!-- Tall thin chevron drawn by hand: lucide icons cannot stretch. -->
-          <svg v-if="collapsed" viewBox="0 0 10 24" width="9" height="22" aria-hidden="true">
+          <svg v-if="props.collapsed" viewBox="0 0 10 24" width="9" height="22" aria-hidden="true">
             <path d="M2.5 2 L7.5 12 L2.5 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
           <svg v-else viewBox="0 0 10 24" width="9" height="22" aria-hidden="true">
@@ -103,9 +103,6 @@ function startResize(event: MouseEvent) {
       <div class="main-pane">
         <slot />
       </div>
-      <aside v-if="asideVisible" class="catalog-pane only-desktop">
-        <slot name="aside" />
-      </aside>
 
       <!-- The drawer lives inside the content row on purpose: the safe-area
            shell already keeps this box clear of the status and navigation bars,

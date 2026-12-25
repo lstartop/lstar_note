@@ -2,7 +2,6 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, BookOpen, Database, FolderOpen, Info, Keyboard, Monitor, MoonStar, RefreshCw, ShieldCheck, Sun, Trash2 } from 'lucide-vue-next'
-import { Browser } from '@wailsio/runtime'
 import { Dialog } from 'quasar'
 import { isAndroid, prettyPath } from '@/utils/platform'
 import { api } from '@/api/client'
@@ -63,7 +62,11 @@ const repos = [
   { name: 'Gitee', url: 'https://gitee.com/lstartop/lstar_note', provider: 'gitee' },
   { name: 'GitHub', url: 'https://github.com/lstartop/lstar_note', provider: 'github' }
 ]
-const openRepo = (url: string) => (isAndroid ? api.system.openURL(url) : Browser.OpenURL(url))
+const openRepo = (url: string) => {
+  api.system.openURL(url).catch(() => {
+    window.open(url, '_blank')
+  })
+}
 
 const previewThemeOptions = [
   { value: 'github', label: 'GitHub' },
@@ -245,6 +248,18 @@ function updateBranch() {
             :model-value="ui.showAssetsDir"
             color="primary"
             @update:model-value="(v: boolean | null) => ui.setShowAssetsDir(!!v)"
+          />
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-name">显示行号</div>
+            <div class="setting-desc">在编辑区左侧显示行号，默认关闭，版面更干净。</div>
+          </div>
+          <q-toggle
+            :model-value="ui.showLineNumbers"
+            color="primary"
+            @update:model-value="(v: boolean | null) => ui.setShowLineNumbers(!!v)"
           />
         </div>
 

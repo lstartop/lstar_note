@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
-import { ChevronRight, Copy, FilePlus2, FileText, Folder, FolderOpen, FolderPlus, Image, MoreHorizontal, Pencil, RefreshCw, Trash2, Move } from 'lucide-vue-next'
+import { ChevronRight, Copy, FilePlus2, FileText, Folder, FolderOpen, FolderPlus, Image, MoreHorizontal, Pencil, Trash2, Move } from 'lucide-vue-next'
 import type { TreeNode } from '@/api/types'
 import { api } from '@/api/client'
 import { toast, toastError, useUiStore } from '@/stores/ui'
@@ -10,7 +10,6 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 
 const emit = defineEmits<{
-  (e: 'refresh'): void
   (e: 'new-doc', dir: string): void
   (e: 'new-dir', parent: string): void
   (e: 'rename', node: TreeNode): void
@@ -360,41 +359,9 @@ function openConflict() {
 
 /** Only markdown notes can be renamed / moved by the document service. */
 const menuIsNote = computed(() => (menuNode.value?.path || '').toLowerCase().endsWith('.md'))
-
-/* Brief spin so a successful refresh is visibly acknowledged. */
-const refreshing = ref(false)
-function onRefresh() {
-  emit('refresh')
-  refreshing.value = false
-  requestAnimationFrame(() => {
-    refreshing.value = true
-    window.setTimeout(() => (refreshing.value = false), 700)
-  })
-}
 </script>
 
 <template>
-  <div class="tree-header pane-header">
-    <span class="pane-title">文章</span>
-    <span class="muted tree-count">{{ tree.allFiles.length }}</span>
-    <div class="topbar-spacer" />
-    <button
-      class="icon-btn"
-      :class="{ 'is-spinning': refreshing }"
-      aria-label="刷新文件与 Git 状态"
-      title="刷新文件与 Git 状态"
-      @click="onRefresh"
-    >
-      <RefreshCw :size="15" />
-    </button>
-    <button class="icon-btn" aria-label="新建文章" title="新建文章" @click="emit('new-doc', '')">
-      <FilePlus2 :size="16" />
-    </button>
-    <button class="icon-btn" aria-label="新建目录" title="新建目录" @click="emit('new-dir', '')">
-      <FolderPlus :size="16" />
-    </button>
-  </div>
-
   <div class="tree-scroll">
     <div v-if="!hasNodes" class="empty-card" style="padding: 28px 10px">
       <div class="empty-icon"><FileText :size="22" /></div>
@@ -523,23 +490,6 @@ function onRefresh() {
 </template>
 
 <style scoped>
-.tree-count {
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--surface-2);
-}
-.is-spinning svg {
-  animation: tree-refresh-spin 0.7s ease;
-}
-@keyframes tree-refresh-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
 /* Pinned to the row edge instead of following the label: a row whose name ends
    early used to leave its ellipsis in the middle, so the buttons never lined
    up. The row reserves 34px of right padding for this lane. */
