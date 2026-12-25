@@ -136,7 +136,7 @@ export const useUiStore = defineStore('ui', () => {
   const paletteOpen = ref(false)
   // One search window: a modeless floating panel with「查找」and「文件查找」tabs.
   const searchOpen = ref(false)
-  const searchTab = ref<SearchTab>('global')
+  const searchTab = ref<SearchTab>('note')
   // Bumped on every open / tab switch so the dialog refocuses and selects its
   // field even when it is already showing the requested tab.
   const searchFocus = ref(0)

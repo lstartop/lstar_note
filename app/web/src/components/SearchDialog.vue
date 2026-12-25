@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { FileText, Search, TextSearch, X } from 'lucide-vue-next'
+import { FileText, Search, X } from 'lucide-vue-next'
 import { api } from '@/api/client'
 import type { SearchHit } from '@/api/types'
 import { useDocStore } from '@/stores/doc'
@@ -276,7 +276,6 @@ async function openHit(hit: SearchHit) {
             :aria-selected="ui.searchTab === 'note'"
             @click="switchTab('note')"
           >
-            <TextSearch :size="14" />
             <span>查找</span>
           </button>
           <button
@@ -287,7 +286,6 @@ async function openHit(hit: SearchHit) {
             :aria-selected="ui.searchTab === 'global'"
             @click="switchTab('global')"
           >
-            <Search :size="14" />
             <span>文件查找</span>
           </button>
           <span class="search-tabs-spacer" />

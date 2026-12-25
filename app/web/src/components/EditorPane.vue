@@ -987,7 +987,7 @@ const saveHint = computed(() => {
             :class="{ 'icon-btn--active': ui.searchOpen }"
             aria-label="查找"
             title="查找 (Ctrl+F 当前文章 / Ctrl+Shift+F 全部笔记)"
-            @click="ui.openSearch(true, 'global')"
+            @click="ui.openSearch(true, 'note')"
           >
             <Search :size="16" />
           </button>
